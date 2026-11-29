@@ -74,6 +74,10 @@
   let dashTimer = null;
   let dashInFlight = false;
   let pdfQuery = '';
+  let liveRows = null;
+  let liveAt = 0;
+  let ixScope = 'month';
+  const LIVE_TTL = 60000;
 
   DTXLive.wireHeader(user);
   if ($('who')) $('who').textContent = 'Collector';
@@ -706,6 +710,7 @@
   }
 
   function openDrawer(html, { wide = false } = {}) {
+    if (window.DTXInsights) DTXInsights.restoreWide();
     const drawer = $('detail-drawer');
     drawer.classList.toggle('vsnd-sheet', !!wide);
     drawer.innerHTML = html;
@@ -715,6 +720,7 @@
   }
 
   function closeDrawer() {
+    if (window.DTXInsights && DTXInsights.restoreWide()) renderInventoryPanel();
     $('detail-back').classList.remove('open');
     const drawer = $('detail-drawer');
     if (drawer) drawer.classList.remove('vsnd-sheet');
@@ -1026,42 +1032,36 @@
     return !!(p && p.slice(0, 7) === month && !inv);
   }
 
+  /** Stock In / Out (Live Sheet · location 7022), الناقل delivery time, Company × City. See admin-insights.js. */
+  function ixCtx() {
+    return {
+      esc,
+      openDrawer,
+      onVin: (vin) => {
+        closeDrawer();
+        if (window.DTXLive && DTXLive.openDrawer) DTXLive.openDrawer(vin, { mode: 'admin' });
+      },
+    };
+  }
+
   function renderInventoryPanel() {
-    const host = $('vsnd-last7-body');
-    if (!host) return;
-    const inv = inventoryDash;
-    if (!inv) {
-      host.innerHTML = '<p class="chart-empty" style="margin:0;font-size:.75rem">No inventory data</p>';
-      return;
-    }
-    const users = inv.users || [];
-    const stockIn = inv.stockIn != null ? inv.stockIn : users.reduce((s, u) => s + (u.stockIn || 0), 0);
-    const stockOut = inv.stockOut != null ? inv.stockOut : users.reduce((s, u) => s + (u.stockOut || 0), 0);
-    const max = Math.max(1, ...users.map((u) => Math.max(u.stockIn || 0, u.stockOut || 0)), stockIn, stockOut);
-    host.innerHTML = `
-      <div class="inv-compact-wrap">
-        <div class="inv-totals inv-totals-compact">
-          <div class="inv-total in"><span>Stock In</span><strong>${esc(stockIn)}</strong></div>
-          <div class="inv-total out"><span>Stock Out</span><strong>${esc(stockOut)}</strong></div>
-        </div>
-        <div class="inv-hbar-list">
-          ${users.map((u) => {
-            const inW = ((u.stockIn || 0) / max) * 100;
-            const outW = ((u.stockOut || 0) / max) * 100;
-            return `<div class="inv-hbar-row" title="${esc(u.name)} · ${u.stockIn || 0} in · ${u.stockOut || 0} out">
-              <span class="inv-hbar-name">${esc(u.name)}</span>
-              <span class="inv-hbar-tracks">
-                <span class="inv-hbar-track in"><i style="width:${inW}%"></i></span>
-                <span class="inv-hbar-track out"><i style="width:${outW}%"></i></span>
-              </span>
-              <span class="inv-hbar-nums"><b class="in">${esc(u.stockIn || 0)}</b>/<b class="out">${esc(u.stockOut || 0)}</b></span>
-            </div>`;
-          }).join('') || '<p class="chart-empty" style="margin:0;font-size:.75rem">No inventory users</p>'}
-        </div>
-        <div class="vsnd-mini-legend"><span><i class="del"></i> In</span><span><i class="vs"></i> Out</span></div>
-      </div>`;
-    const wide = $('inv-wide-btn');
-    if (wide) wide.onclick = () => openInventoryDetail();
+    const X = window.DTXInsights;
+    if (!X) return;
+    const prints = (dash && dash.prints) || [];
+    const month = (slaDash && slaDash.month) || empMonth || '';
+    const ctx = ixCtx();
+    const ready = !!(liveRows && dash);
+    X.renderStock($('vsnd-last7-body'), ready ? X.computeStock(liveRows, prints) : null, ctx);
+    X.renderCarrierTimes($('ix-carrier-time-body'), ready ? X.computeCarrierTimes(liveRows, prints, { month }) : null, ctx);
+    X.renderCompanyCity($('ix-company-city-body'), dash ? X.computeCompanyCity(prints, { month: ixScope === 'month' ? month : '' }) : null, ctx);
+    const meta = $('ix-carrier-time-meta');
+    if (meta) meta.textContent = `· ${monthLabel(month) || month || 'all months'} · invoice date ↔ delivery note`;
+    document.querySelectorAll('[data-ix-scope]').forEach((b) => {
+      b.classList.toggle('is-on', b.dataset.ixScope === ixScope);
+      b.onclick = () => { ixScope = b.dataset.ixScope; renderInventoryPanel(); };
+    });
+    const ccMeta = $('ix-company-city-meta');
+    if (ccMeta) ccMeta.textContent = ixScope === 'month' ? `· ${monthLabel(month) || month}` : '· all saved delivery notes';
   }
 
   function openInventoryDetail() {
@@ -2476,7 +2476,10 @@
         api(`/schedule/dashboard${monthQs}`).catch(() => null),
         api('/backup').catch(() => null),
         api('/inventory').catch(() => null),
-      ]);
+        (!liveRows || Date.now() - liveAt > LIVE_TTL)
+          ? api('/live-sheet').then((d) => { liveAt = Date.now(); return d; }).catch(() => null)
+          : Promise.resolve(null),
+      ]).then((res) => { if (res[5] && res[5].rows) liveRows = res[5].rows; return res; });
       dash = dashData;
       if (perfData) {
         perf = perfData;
@@ -3069,6 +3072,14 @@
   });
   $('add-company-form').addEventListener('submit', (e) => { e.preventDefault(); addList('company', e.target); });
   $('add-city-form').addEventListener('submit', (e) => { e.preventDefault(); addList('city', e.target); });
+
+  if (window.DTXInsights) {
+    DTXInsights.wireWide(document, {
+      ...ixCtx(),
+      rerender: renderInventoryPanel,
+      custom: { 'vsnd-by-status': openWideVsndStatusChart },
+    });
+  }
 
   setInterval(tickClock, 1000);
   tickClock();

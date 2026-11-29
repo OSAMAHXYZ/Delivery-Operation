@@ -1,0 +1,472 @@
+/* Data collector · board insights
+   - Stock In / Out from the Live Sheet (location 7022 = in; delivery note or invoice date = out)
+   - الناقل delivery time (delivery note creation vs. invoice date in Sales Raw)
+   - Company × City deliveries (from delivery-note prints)
+   Pure functions + renderers. admin.js passes in live rows + prints; the preview passes dummy data. */
+(function () {
+  const STOCK_LOC = '7022';
+  const DAY = 86400000;
+
+  const isWide = (host) => !!(host && host.closest && host.closest('.ix-wide-host'));
+  const escHtml = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  /** Sales Raw dates arrive as ISO, dd/mm/yyyy, dd-mm-yyyy or Excel serials. Returns ms or null. */
+  function parseDate(v) {
+    if (v == null || v === '') return null;
+    if (v instanceof Date) return isNaN(v) ? null : v.getTime();
+    if (typeof v === 'number' || /^\d{5}(\.\d+)?$/.test(String(v).trim())) {
+      const n = Number(v);
+      if (n > 20000 && n < 80000) return Math.round((n - 25569) * DAY); // Excel serial
+    }
+    const s = String(v).trim();
+    let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+    if (m && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(s)) {
+      return new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)).getTime();
+    }
+    m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?:\s+(\d{1,2}):(\d{2}))?/);
+    if (m) return new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0)).getTime();
+    const t = Date.parse(s);
+    return isNaN(t) ? null : t;
+  }
+
+  const ymOf = (ms) => {
+    if (ms == null) return '';
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  };
+  const fmtDay = (ms) => (ms == null ? '—' : new Date(ms).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }));
+  const fmtWhen = (ms) => (ms == null ? '—' : new Date(ms).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }));
+  const fmtDays = (d) => (d == null || !isFinite(d) ? '—' : d < 1 ? `${Math.round(d * 24)}h` : `${d.toFixed(1)}d`);
+  const vinOf = (v) => String((v && (v.vin || v.chassis)) || v || '').trim().toUpperCase();
+  const isNote = (p) => p && p.kind !== 'warehouse';
+  const quantile = (sorted, q) => {
+    if (!sorted.length) return null;
+    const i = (sorted.length - 1) * q;
+    const lo = Math.floor(i);
+    const hi = Math.ceil(i);
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (i - lo);
+  };
+
+  /** First delivery note per VIN: { at, company, city, invoiceNumber, printedBy }. */
+  function firstNoteByVin(prints) {
+    const map = new Map();
+    (prints || []).filter(isNote).forEach((p) => {
+      const at = parseDate(p.at);
+      (p.vins || []).forEach((v) => {
+        const vin = vinOf(v);
+        if (!vin) return;
+        const cur = map.get(vin);
+        if (!cur || (at != null && (cur.at == null || at < cur.at))) {
+          map.set(vin, { at, company: String(p.company || '').trim(), city: String(p.city || '').trim(), invoiceNumber: p.invoiceNumber || '', printedBy: p.printedBy || '', product: v.product || '' });
+        }
+      });
+    });
+    return map;
+  }
+
+  // ——— Stock In / Out ———
+  function hasStockLoc(r) {
+    const raw = (r && r.raw) || {};
+    return [raw.vehicleLocation, raw.gtLocation].some((x) => String(x == null ? '' : x).includes(STOCK_LOC));
+  }
+
+  function computeStock(rows, prints, { now = Date.now() } = {}) {
+    const notes = firstNoteByVin(prints);
+    const list = [];
+    (rows || []).forEach((r) => {
+      if (!hasStockLoc(r)) return;
+      const vin = vinOf(r.vin);
+      const note = notes.get(vin);
+      const invAt = parseDate(r.raw && r.raw.invoiceDate);
+      const outBy = note ? 'note' : invAt != null ? 'invoice' : '';
+      const outAt = note ? note.at : invAt;
+      const inAt = parseDate(r.raw && (r.raw.stockInDate || r.raw.proformaDate));
+      list.push({
+        vin,
+        product: (r.raw && r.raw.product) || '',
+        customer: (r.raw && r.raw.userName) || '',
+        salesType: (r.raw && r.raw.salesType) || '',
+        location: [...new Set([r.raw && r.raw.vehicleLocation, r.raw && r.raw.gtLocation].map((x) => String(x == null ? '' : x).trim()).filter((x) => x.includes(STOCK_LOC)))].join(' / '),
+        employee: (r.ops && r.ops.assignedEmployeeName) || '',
+        inAt,
+        outBy,
+        outAt,
+        ageDays: inAt != null ? Math.max(0, (now - inAt) / DAY) : null,
+      });
+    });
+    const onHand = list.filter((x) => !x.outBy);
+    const out = list.filter((x) => x.outBy);
+    const byProduct = {};
+    onHand.forEach((x) => { const k = x.product || '—'; byProduct[k] = (byProduct[k] || 0) + 1; });
+    const buckets = [
+      { key: '0-3', label: '0–3 days', max: 3, n: 0 },
+      { key: '4-7', label: '4–7 days', max: 7, n: 0 },
+      { key: '8-14', label: '8–14 days', max: 14, n: 0 },
+      { key: '15+', label: '15+ days', max: Infinity, n: 0 },
+    ];
+    onHand.forEach((x) => {
+      if (x.ageDays == null) return;
+      const b = buckets.find((k) => x.ageDays <= k.max);
+      if (b) b.n += 1;
+    });
+    // last 14 days of movement
+    const today = new Date(now); today.setHours(0, 0, 0, 0);
+    const days = [];
+    for (let i = 13; i >= 0; i -= 1) {
+      const start = today.getTime() - i * DAY;
+      days.push({ start, label: new Date(start).getDate(), in: 0, out: 0 });
+    }
+    const slot = (ms) => (ms == null ? null : days.find((d) => ms >= d.start && ms < d.start + DAY));
+    list.forEach((x) => {
+      const a = slot(x.inAt); if (a) a.in += 1;
+      const b = slot(x.outAt); if (b) b.out += 1;
+    });
+    return {
+      list,
+      stockIn: list.length,
+      stockOut: out.length,
+      onHand: onHand.length,
+      outByNote: out.filter((x) => x.outBy === 'note').length,
+      outByInvoice: out.filter((x) => x.outBy === 'invoice').length,
+      byProduct: Object.entries(byProduct).map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count),
+      aging: buckets,
+      days,
+    };
+  }
+
+  // ——— Carrier delivery time ———
+  function computeCarrierTimes(rows, prints, { month = '' } = {}) {
+    const rowByVin = new Map((rows || []).map((r) => [vinOf(r.vin), r]));
+    const notes = firstNoteByVin(prints);
+    const groups = new Map();
+    let missingInvoice = 0;
+    notes.forEach((note, vin) => {
+      if (note.at == null) return;
+      if (month && ymOf(note.at) !== month) return;
+      const r = rowByVin.get(vin);
+      const company = note.company || (r && r.ops && r.ops.carrier) || '—';
+      const invAt = parseDate(r && r.raw && r.raw.invoiceDate);
+      if (!groups.has(company)) groups.set(company, { company, items: [] });
+      if (invAt == null) {
+        missingInvoice += 1;
+        groups.get(company).items.push({ vin, noteAt: note.at, invAt: null, days: null, city: note.city, invoiceNumber: note.invoiceNumber, product: (r && r.raw && r.raw.product) || note.product });
+        return;
+      }
+      // Invoice date is a calendar day; compare the note against the start of that day.
+      const days = Math.abs(note.at - invAt) / DAY;
+      groups.get(company).items.push({ vin, noteAt: note.at, invAt, days, noteFirst: note.at < invAt, city: note.city, invoiceNumber: note.invoiceNumber, product: (r && r.raw && r.raw.product) || note.product });
+    });
+    const all = [];
+    const companies = [...groups.values()].map((g) => {
+      const d = g.items.filter((x) => x.days != null).map((x) => x.days).sort((a, b) => a - b);
+      all.push(...d);
+      const within = (lim) => (d.length ? d.filter((x) => x <= lim).length / d.length : null);
+      return {
+        company: g.company,
+        items: g.items.sort((a, b) => (b.days || 0) - (a.days || 0)),
+        n: d.length,
+        missing: g.items.length - d.length,
+        avg: d.length ? d.reduce((s, x) => s + x, 0) / d.length : null,
+        median: quantile(d, 0.5),
+        p90: quantile(d, 0.9),
+        min: d.length ? d[0] : null,
+        max: d.length ? d[d.length - 1] : null,
+        within1: within(1),
+        within3: within(3),
+        dist: [
+          d.filter((x) => x <= 1).length,
+          d.filter((x) => x > 1 && x <= 3).length,
+          d.filter((x) => x > 3 && x <= 7).length,
+          d.filter((x) => x > 7).length,
+        ],
+      };
+    }).filter((c) => c.n || c.missing).sort((a, b) => (a.avg == null) - (b.avg == null) || (a.avg || 0) - (b.avg || 0));
+    all.sort((a, b) => a - b);
+    return {
+      companies,
+      measured: all.length,
+      missingInvoice,
+      avg: all.length ? all.reduce((s, x) => s + x, 0) / all.length : null,
+      median: quantile(all, 0.5),
+      within1: all.length ? all.filter((x) => x <= 1).length / all.length : null,
+    };
+  }
+
+  // ——— Company × City ———
+  function computeCompanyCity(prints, { month = '' } = {}) {
+    const cells = new Map();
+    const companyTot = new Map();
+    const cityTot = new Map();
+    let total = 0;
+    (prints || []).filter(isNote).forEach((p) => {
+      const at = parseDate(p.at);
+      if (month && ymOf(at) !== month) return;
+      const co = String(p.company || '').trim() || '—';
+      const city = String(p.city || '').trim() || '—';
+      (p.vins || []).forEach((v) => {
+        const key = `${co}\u0000${city}`;
+        if (!cells.has(key)) cells.set(key, []);
+        cells.get(key).push({ vin: vinOf(v), product: v.product || '', customer: v.customer || '', at, invoiceNumber: p.invoiceNumber || '', printedBy: p.printedBy || '' });
+        companyTot.set(co, (companyTot.get(co) || 0) + 1);
+        cityTot.set(city, (cityTot.get(city) || 0) + 1);
+        total += 1;
+      });
+    });
+    const companies = [...companyTot.entries()].sort((a, b) => b[1] - a[1]).map(([name, n]) => ({ name, n }));
+    const cities = [...cityTot.entries()].sort((a, b) => b[1] - a[1]).map(([name, n]) => ({ name, n }));
+    let maxCell = 1;
+    cells.forEach((v) => { maxCell = Math.max(maxCell, v.length); });
+    return { companies, cities, cells, total, maxCell, get: (co, city) => cells.get(`${co}\u0000${city}`) || [] };
+  }
+
+  // ——— Render helpers ———
+  const pct = (x) => (x == null ? '—' : `${Math.round(x * 100)}%`);
+  const tone = (days) => (days == null ? 'na' : days <= 1 ? 'ok' : days <= 3 ? 'warn' : 'bad');
+  const heat = (n, max) => {
+    if (!n) return '';
+    const t = Math.sqrt(n / max); // perceptual spread for small counts
+    const l = 96 - t * 58; // lightness 96 → 38
+    return `background:hsl(208 62% ${l}%);color:${l < 62 ? '#fff' : '#0f1b2d'}`;
+  };
+
+  function vinTable(e, cols, list, emptyText) {
+    return `<div class="table-wrap vsnd-sheet-wrap" style="max-height:62vh">
+      <table class="data vsnd-live-table">
+        <thead><tr><th>#</th>${cols.map((c) => `<th>${e(c.h)}</th>`).join('')}</tr></thead>
+        <tbody>${list.map((x, i) => `<tr><td>${i + 1}</td>${cols.map((c) => `<td>${c.f(x)}</td>`).join('')}</tr>`).join('')
+          || `<tr><td colspan="${cols.length + 1}">${e(emptyText)}</td></tr>`}</tbody>
+      </table></div>`;
+  }
+
+  function wireVins(root, ctx) {
+    root.querySelectorAll('[data-ix-vin]').forEach((b) => b.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (ctx.onVin) ctx.onVin(b.dataset.ixVin);
+    }));
+  }
+  const vinBtn = (e, vin) => `<button type="button" class="vin-btn" data-ix-vin="${e(vin)}">${e(vin)}</button>`;
+  const head = (e, title, sub) => `<div class="drawer-head vsnd-sheet-head"><div><h2>${title}</h2><p class="sub">${e(sub)}</p></div><button type="button" class="btn" id="detail-close">Close</button></div>`;
+
+  // Stock panel
+  function renderStock(host, data, ctx = {}) {
+    if (!host) return;
+    const e = ctx.esc || escHtml;
+    if (!data) { host.innerHTML = '<p class="chart-empty">Loading Live Sheet…</p>'; return; }
+    const maxDay = Math.max(1, ...data.days.map((d) => Math.max(d.in, d.out)));
+    const maxProd = Math.max(1, ...data.byProduct.map((p) => p.count));
+    const agingMax = Math.max(1, ...data.aging.map((b) => b.n));
+    const wide = isWide(host);
+    host.innerHTML = `
+      <div class="ix-stat-row">
+        <button type="button" class="ix-stat ix-in" data-stock-view="all"><span>Stock in</span><strong>${e(data.stockIn)}</strong><em>Location ${STOCK_LOC}</em></button>
+        <button type="button" class="ix-stat ix-out" data-stock-view="out"><span>Stock out</span><strong>${e(data.stockOut)}</strong><em>${e(data.outByNote)} note · ${e(data.outByInvoice)} invoice</em></button>
+        <button type="button" class="ix-stat ix-hand" data-stock-view="hand"><span>On hand</span><strong>${e(data.onHand)}</strong><em>In − out</em></button>
+      </div>
+      <div class="ix-sub">${wide ? 'Last 14 days' : 'Last 14 days · in / out'}</div>
+      <div class="ix-cols" role="img" aria-label="Stock in and out per day, last 14 days">
+        ${data.days.map((d) => `<div class="ix-col" title="${e(fmtDay(d.start))} · in ${d.in} · out ${d.out}">
+          <div class="ix-col-bars"><i class="in" style="height:${(d.in / maxDay) * 100}%"></i><i class="out" style="height:${(d.out / maxDay) * 100}%"></i></div>
+          <span>${e(d.label)}</span></div>`).join('')}
+      </div>
+      ${wide ? `<div class="ix-two">
+        <div>
+          <div class="ix-sub">On hand by model</div>
+          <div class="ix-mini-bars">${data.byProduct.slice(0, 5).map((p) => `<div class="ix-mini"><span>${e(p.label)}</span><i><b style="width:${(p.count / maxProd) * 100}%"></b></i><em>${e(p.count)}</em></div>`).join('') || '<p class="chart-empty">Nothing on hand</p>'}</div>
+        </div>
+        <div>
+          <div class="ix-sub">On-hand age</div>
+          <div class="ix-mini-bars">${data.aging.map((b, i) => `<div class="ix-mini ix-age-${i}"><span>${e(b.label)}</span><i><b style="width:${(b.n / agingMax) * 100}%"></b></i><em>${e(b.n)}</em></div>`).join('')}</div>
+        </div>
+      </div>` : ''}
+      <div class="vsnd-mini-legend"><span><i class="del"></i> In (${STOCK_LOC})</span><span><i class="vs"></i> Out (note / invoice)</span></div>`;
+    host.querySelectorAll('[data-stock-view]').forEach((b) => b.addEventListener('click', () => openStockDetail(data, b.dataset.stockView, ctx)));
+  }
+
+  function openStockDetail(data, view, ctx) {
+    if (!ctx.openDrawer) return;
+    const e = ctx.esc || escHtml;
+    const list = data.list.filter((x) => (view === 'out' ? x.outBy : view === 'hand' ? !x.outBy : true))
+      .sort((a, b) => (b.ageDays || 0) - (a.ageDays || 0));
+    const chip = (k, label, n) => `<button type="button" class="cs-chip${view === k ? ' is-on' : ''}" data-stock-chip="${k}">${e(label)} <b>${e(n)}</b></button>`;
+    ctx.openDrawer(`${head(e, `Stock · location ${STOCK_LOC}`, `${data.stockIn} in · ${data.stockOut} out · ${data.onHand} on hand · from the Live Sheet`)}
+      <div class="cs-chips">${chip('all', 'All', data.stockIn)}${chip('hand', 'On hand', data.onHand)}${chip('out', 'Stock out', data.stockOut)}</div>
+      ${vinTable(e, [
+        { h: 'VIN', f: (x) => vinBtn(e, x.vin) },
+        { h: 'Model', f: (x) => e(x.product || '—') },
+        { h: 'Customer', f: (x) => e(x.customer || '—') },
+        { h: 'Location', f: (x) => e(x.location) },
+        { h: 'In', f: (x) => e(fmtDay(x.inAt)) },
+        { h: 'Age', f: (x) => (x.outBy ? '—' : e(fmtDays(x.ageDays))) },
+        { h: 'Status', f: (x) => (x.outBy ? `<span class="cs-status cs-status--printed">Out · ${x.outBy === 'note' ? 'delivery note' : 'invoice date'}</span>` : '<span class="cs-status cs-status--waiting">In stock</span>') },
+        { h: 'Out', f: (x) => e(fmtWhen(x.outAt)) },
+      ], list, 'No VINs')}`, { wide: true });
+    const root = document.getElementById('detail-drawer') || document;
+    root.querySelectorAll('[data-stock-chip]').forEach((b) => b.addEventListener('click', () => openStockDetail(data, b.dataset.stockChip, ctx)));
+    wireVins(root, ctx);
+  }
+
+  // Carrier time panel
+  function renderCarrierTimes(host, data, ctx = {}) {
+    if (!host) return;
+    const e = ctx.esc || escHtml;
+    if (!data) { host.innerHTML = '<p class="chart-empty">Loading…</p>'; return; }
+    const rows = data.companies.filter((c) => c.n);
+    const scale = Math.max(3, ...rows.map((c) => c.p90 || 0));
+    const ticks = [0, scale / 3, (scale * 2) / 3, scale];
+    const wide = isWide(host);
+    host.innerHTML = `
+      <div class="ix-stat-row ix-stat-row--4${wide ? '' : ' ix-compact-stats'}">
+        <div class="ix-stat"><span>Average</span><strong class="t-${tone(data.avg)}">${e(fmtDays(data.avg))}</strong><em>invoice ↔ note</em></div>
+        <div class="ix-stat"><span>Median</span><strong class="t-${tone(data.median)}">${e(fmtDays(data.median))}</strong><em>half are faster</em></div>
+        <div class="ix-stat"><span>Within 1 day</span><strong>${e(pct(data.within1))}</strong><em>${e(data.measured)} VINs measured</em></div>
+        <div class="ix-stat"><span>No invoice date</span><strong class="${data.missingInvoice ? 't-warn' : ''}">${e(data.missingInvoice)}</strong><em>not in Sales Raw yet</em></div>
+      </div>
+      <div class="ix-range-head"><span>الناقل</span><span class="ix-axis">${ticks.map((t) => `<i style="left:${(t / scale) * 100}%">${t ? `${t < 10 ? t.toFixed(1) : Math.round(t)}d` : '0'}</i>`).join('')}</span><span>Avg</span><span>VINs</span></div>
+      <div class="ix-range-list">
+        ${rows.map((c) => {
+          const L = (v) => `${Math.min(100, ((v || 0) / scale) * 100)}%`;
+          return `<button type="button" class="ix-range-row" data-ct-co="${e(c.company)}" title="${e(c.company)} · avg ${fmtDays(c.avg)} · median ${fmtDays(c.median)} · 90% within ${fmtDays(c.p90)} · ${pct(c.within1)} within 1 day">
+            <span class="ix-range-lbl">${e(c.company)}</span>
+            <span class="ix-range-track">
+              <i class="ix-range-span t-${tone(c.median)}" style="left:${L(c.min)};width:calc(${L(c.p90)} - ${L(c.min)})"></i>
+              <i class="ix-range-med" style="left:${L(c.median)}"></i>
+              <i class="ix-range-avg" style="left:${L(c.avg)}"></i>
+            </span>
+            <b class="t-${tone(c.avg)}">${e(fmtDays(c.avg))}</b>
+            <em>${e(c.n)}${c.missing ? `<small> +${e(c.missing)}</small>` : ''}</em>
+          </button>`;
+        }).join('') || '<p class="chart-empty">No delivery notes with an invoice date in Sales Raw yet.</p>'}
+      </div>
+      <div class="vsnd-mini-legend ix-legend">
+        <span><i class="ix-lg-span"></i> Fastest → 90% of VINs</span><span><i class="ix-lg-med"></i> Median</span><span><i class="ix-lg-avg"></i> Average</span>
+        <span><i class="ix-lg-ok"></i> ≤1d</span><span><i class="ix-lg-warn"></i> ≤3d</span><span><i class="ix-lg-bad"></i> &gt;3d</span>
+      </div>`;
+    host.querySelectorAll('[data-ct-co]').forEach((b) => b.addEventListener('click', () => openCarrierTime(data, b.dataset.ctCo, ctx)));
+  }
+
+  function openCarrierTime(data, company, ctx) {
+    if (!ctx.openDrawer) return;
+    const e = ctx.esc || escHtml;
+    const c = data.companies.find((x) => x.company === company);
+    if (!c) return;
+    const labels = ['≤ 1 day', '1–3 days', '3–7 days', '> 7 days'];
+    const tot = Math.max(1, c.n);
+    ctx.openDrawer(`${head(e, `🚚 ${e(c.company)} · delivery time`, `${c.n} VIN(s) measured · avg ${fmtDays(c.avg)} · median ${fmtDays(c.median)} · 90% within ${fmtDays(c.p90)}`)}
+      <div class="ix-dist">${c.dist.map((n, i) => `<div class="ix-dist-seg ix-dist-${i}" style="flex:${n || 0.0001}" title="${labels[i]} · ${n}">${n ? `<b>${n}</b><span>${labels[i]}</span>` : ''}</div>`).join('')}</div>
+      <div class="dts-summary">
+        <div class="dts-sum-card"><span>Within 1 day</span><strong>${pct(c.within1)}</strong></div>
+        <div class="dts-sum-card"><span>Within 3 days</span><strong>${pct(c.within3)}</strong></div>
+        <div class="dts-sum-card"><span>Fastest / slowest</span><strong>${fmtDays(c.min)} / ${fmtDays(c.max)}</strong></div>
+        <div class="dts-sum-card"><span>No invoice date</span><strong>${c.missing}</strong></div>
+      </div>
+      ${vinTable(e, [
+        { h: 'VIN', f: (x) => vinBtn(e, x.vin) },
+        { h: 'Model', f: (x) => e(x.product || '—') },
+        { h: 'City', f: (x) => e(x.city || '—') },
+        { h: 'Invoice date', f: (x) => e(fmtDay(x.invAt)) },
+        { h: 'Delivery note', f: (x) => e(fmtWhen(x.noteAt)) },
+        { h: 'Time', f: (x) => (x.days == null ? '<span class="ekpi-warn">No invoice date</span>' : `<b class="t-${tone(x.days)}">${e(fmtDays(x.days))}</b>${x.noteFirst ? ' <small class="hint">note first</small>' : ''}`) },
+        { h: 'Note #', f: (x) => e(x.invoiceNumber || '—') },
+      ], c.items, 'No VINs')}`, { wide: true });
+    wireVins(document.getElementById('detail-drawer') || document, ctx);
+  }
+
+  // Company × City heatmap
+  function renderCompanyCity(host, data, ctx = {}) {
+    if (!host) return;
+    const e = ctx.esc || escHtml;
+    if (!data) { host.innerHTML = '<p class="chart-empty">Loading prints…</p>'; return; }
+    if (!data.total) { host.innerHTML = '<p class="chart-empty">No delivery notes for this period.</p>'; return; }
+    const cities = data.cities.slice(0, isWide(host) ? 30 : (ctx.maxCities || 5));
+    const rest = data.cities.slice(cities.length);
+    const restOf = (co) => rest.reduce((s, c) => s + data.get(co, c.name).length, 0);
+    const maxCo = Math.max(1, ...data.companies.map((c) => c.n));
+    host.innerHTML = `
+      <div class="ix-heat-wrap">
+        <table class="ix-heat">
+          <thead><tr><th class="ix-heat-corner">Company ↓ · City →</th>${cities.map((c) => `<th title="${e(c.name)}"><span>${e(c.name)}</span></th>`).join('')}${rest.length ? `<th title="${e(rest.map((c) => c.name).join(', '))}"><span>+${rest.length} more</span></th>` : ''}<th class="ix-heat-tot">Total</th></tr></thead>
+          <tbody>${data.companies.map((co) => `<tr>
+            <th class="ix-heat-co"><button type="button" data-cc-co="${e(co.name)}">${e(co.name)}</button></th>
+            ${cities.map((c) => { const n = data.get(co.name, c.name).length; return `<td>${n ? `<button type="button" class="ix-cell" style="${heat(n, data.maxCell)}" data-cc-co="${e(co.name)}" data-cc-city="${e(c.name)}" title="${e(co.name)} → ${e(c.name)} · ${n}">${n}</button>` : '<span class="ix-cell ix-cell--0">·</span>'}</td>`; }).join('')}
+            ${rest.length ? `<td><span class="ix-cell ix-cell--rest">${restOf(co.name) || '·'}</span></td>` : ''}
+            <td class="ix-heat-tot"><span class="ix-tot-bar"><i style="width:${(co.n / maxCo) * 100}%"></i></span><b>${e(co.n)}</b></td>
+          </tr>`).join('')}</tbody>
+          <tfoot><tr><th class="ix-heat-co">Total</th>${cities.map((c) => `<td><b>${e(c.n)}</b></td>`).join('')}${rest.length ? `<td><b>${rest.reduce((s, c) => s + c.n, 0)}</b></td>` : ''}<td class="ix-heat-tot"><b>${e(data.total)}</b></td></tr></tfoot>
+        </table>
+      </div>`;
+    host.querySelectorAll('[data-cc-co]').forEach((b) => b.addEventListener('click', () => openCompanyCityDetail(data, b.dataset.ccCo, b.dataset.ccCity || '', ctx)));
+  }
+
+  function openCompanyCityDetail(data, company, city, ctx) {
+    if (!ctx.openDrawer) return;
+    const e = ctx.esc || escHtml;
+    const cities = city ? [{ name: city }] : data.cities.filter((c) => data.get(company, c.name).length);
+    const total = cities.reduce((s, c) => s + data.get(company, c.name).length, 0);
+    const max = Math.max(1, ...cities.map((c) => data.get(company, c.name).length));
+    ctx.openDrawer(`${head(e, e(company), `${total} VIN(s)${city ? ` → ${city}` : ` across ${cities.length} cit${cities.length === 1 ? 'y' : 'ies'}`} · from delivery notes`)}
+      ${city ? '' : `<div class="ix-mini-bars" style="margin-bottom:14px">${cities.map((c) => { const n = data.get(company, c.name).length; return `<div class="ix-mini"><span>${e(c.name)}</span><i><b style="width:${(n / max) * 100}%"></b></i><em>${n}</em></div>`; }).join('')}</div>`}
+      ${vinTable(e, [
+        { h: 'VIN', f: (x) => vinBtn(e, x.vin) },
+        { h: 'City', f: (x) => e(x.city) },
+        { h: 'Model', f: (x) => e(x.product || '—') },
+        { h: 'Customer', f: (x) => e(x.customer || '—') },
+        { h: 'Note #', f: (x) => e(x.invoiceNumber || '—') },
+        { h: 'Printed', f: (x) => e(fmtWhen(x.at)) },
+        { h: 'By', f: (x) => e(x.printedBy || '—') },
+      ], cities.flatMap((c) => data.get(company, c.name).map((x) => ({ ...x, city: c.name }))), 'No VINs')}`, { wide: true });
+    wireVins(document.getElementById('detail-drawer') || document, ctx);
+  }
+
+  // ——— Wide view: move a panel's live body into the drawer, put it back on close ———
+  let moved = null;
+  function restoreWide() {
+    if (!moved) return false;
+    const { node, ph } = moved;
+    moved = null;
+    if (ph.parentNode) ph.parentNode.replaceChild(node, ph);
+    return true;
+  }
+  function openWide(panelId, ctx) {
+    const panel = document.getElementById(panelId);
+    const body = panel && panel.querySelector('[data-wide-body]');
+    if (!body || !ctx.openDrawer) return;
+    const e = ctx.esc || escHtml;
+    restoreWide();
+    ctx.openDrawer(`${head(e, e(panel.dataset.wideTitle || panelId), panel.dataset.wideSub || 'Wide view · updates live')}<div class="ix-wide-host" data-wide-of="${e(panelId)}"></div>`, { wide: true });
+    const host = document.querySelector('#detail-drawer .ix-wide-host') || document.querySelector('.ix-wide-host');
+    if (!host) return;
+    const ph = document.createElement('div');
+    ph.className = 'ix-wide-ph';
+    ph.textContent = 'Open in wide view';
+    body.parentNode.replaceChild(ph, body);
+    host.appendChild(body);
+    moved = { node: body, ph };
+    if (ctx.rerender) ctx.rerender();
+  }
+  /** Every [data-wide-open="panelId"] button opens that panel wide; ctx.custom[panelId] overrides. */
+  function wireWide(root, ctx) {
+    (root || document).querySelectorAll('[data-wide-open]').forEach((b) => {
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const id = b.dataset.wideOpen;
+        const custom = ctx.custom && ctx.custom[id];
+        if (custom) custom();
+        else openWide(id, ctx);
+      });
+    });
+  }
+
+  window.DTXInsights = {
+    openWide,
+    restoreWide,
+    wireWide,
+    STOCK_LOC,
+    parseDate,
+    computeStock,
+    computeCarrierTimes,
+    computeCompanyCity,
+    renderStock,
+    renderCarrierTimes,
+    renderCompanyCity,
+  };
+}());

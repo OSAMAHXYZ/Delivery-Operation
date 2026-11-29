@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="styles.css" />
   <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="admin.css?v=20261019a" />
-  <link rel="stylesheet" href="admin-layout.css?v=20261105a" />
+  <link rel="stylesheet" href="admin-layout.css?v=20261129b" />
 </head>
 <body class="lx">
   <div class="collector-gate" id="collector-gate">
@@ -111,70 +111,73 @@
         <div class="kpi-row sla-kpi-row" id="vsnd-sla-kpis"></div>
       </div>
 
-      <div class="card vsnd-card vsnd-schedule-card" id="vsnd-card">
-        <div class="vsnd-sched-head">
-          <div>
-            <h2 id="vsnd-sched-title">VSND Schedule</h2>
-            <p class="hint">Unique VINs by Proforma date × current status · cell colour from live SLA conditions</p>
+      <div class="lx-board">
+        <div class="card vsnd-card vsnd-schedule-card lx-b-sched" id="vsnd-card" data-wide-title="VSND Schedule" data-wide-sub="Unique VINs by Proforma date × current status · cell colour from live SLA conditions">
+          <div class="vsnd-sched-head">
+            <div>
+              <h2 id="vsnd-sched-title">VSND Schedule</h2>
+              <p class="hint">Unique VINs by Proforma date × current status · cell colour from live SLA conditions</p>
+            </div>
+            <div class="vsnd-legend">
+              <span><i class="lg-ok"></i> On track</span>
+              <span><i class="lg-due"></i> At risk</span>
+              <span title="Breached / Late / No movement"><i class="lg-late"></i> Late</span>
+            </div>
+            <button type="button" class="ix-wide-btn" data-wide-open="vsnd-card" title="Open wide">⤢ Wide</button>
           </div>
-          <div class="vsnd-legend">
-            <span><i class="lg-ok"></i> On Track</span>
-            <span><i class="lg-due"></i> At Risk / Due</span>
-            <span><i class="lg-late"></i> Breached / Late / No Movement</span>
+          <div class="vsnd-scroll" data-wide-body>
+            <div id="sla-chart" class="vsnd-grid-host" aria-label="VSND Schedule"></div>
           </div>
         </div>
-        <div class="vsnd-scroll">
-          <div id="sla-chart" class="vsnd-grid-host" aria-label="VSND Schedule"></div>
-        </div>
-      </div>
 
-      <div class="vsnd-bottom-row">
-        <div class="vsnd-panel" id="vsnd-fleet">
-          <h3>Schedule alerts <span class="hint" id="vsnd-alerts-meta" style="font-weight:600">· live SLA</span></h3>
-          <div class="vsnd-panel-body" id="vsnd-alerts-body">
+        <div class="vsnd-panel ix-panel lx-b-cc" id="vsnd-company-city" data-wide-title="Company × City" data-wide-sub="VINs per company and city · from delivery notes · click a cell for its VINs">
+          <h3>
+            Company × City <span class="hint" id="ix-company-city-meta" style="font-weight:600">· delivery notes</span>
+            <span class="ix-seg" role="group" aria-label="Period">
+              <button type="button" class="is-on" data-ix-scope="month">Month</button>
+              <button type="button" data-ix-scope="all">All</button>
+            </span>
+            <button type="button" class="ix-wide-btn" data-wide-open="vsnd-company-city" title="Open wide">⤢ Wide</button>
+          </h3>
+          <div class="vsnd-panel-body ix-body" id="ix-company-city-body" data-wide-body></div>
+        </div>
+
+        <div class="vsnd-panel ix-panel lx-b-ct" id="vsnd-carrier-time" data-wide-title="الناقل delivery time" data-wide-sub="Time between the invoice date in Sales Raw and the delivery note · click a company for its VINs">
+          <h3>الناقل delivery time <span class="hint" id="ix-carrier-time-meta" style="font-weight:600">· invoice ↔ note</span><button type="button" class="ix-wide-btn" data-wide-open="vsnd-carrier-time" title="Open wide">⤢ Wide</button></h3>
+          <div class="vsnd-panel-body ix-body" id="ix-carrier-time-body" data-wide-body></div>
+        </div>
+
+        <div class="vsnd-panel ix-panel lx-b-stock" id="vsnd-inventory" data-wide-title="Stock In / Out · location 7022" data-wide-sub="In = Live Sheet location 7022 · Out = delivery note or invoice date in Sales Raw">
+          <h3>Stock In / Out <span class="hint" style="font-weight:600">· 7022</span><button type="button" class="ix-wide-btn" data-wide-open="vsnd-inventory" title="Open wide">⤢ Wide</button></h3>
+          <div class="vsnd-panel-body ix-body" id="vsnd-last7-body" data-wide-body></div>
+        </div>
+
+        <div class="vsnd-panel lx-b-alerts" id="vsnd-fleet" data-wide-title="Schedule alerts" data-wide-sub="Live SLA · click a row to open its schedule cell">
+          <h3>Schedule alerts <span class="hint" id="vsnd-alerts-meta" style="font-weight:600">· live SLA</span><button type="button" class="ix-wide-btn" data-wide-open="vsnd-fleet" title="Open wide">⤢ Wide</button></h3>
+          <div class="vsnd-panel-body" id="vsnd-alerts-body" data-wide-body>
             <p class="chart-empty">No schedule alerts</p>
           </div>
         </div>
-        <div class="vsnd-panel" id="vsnd-by-status">
-          <h3>
-            VSND by Status
-            <button type="button" class="btn inv-more vsnd-wide-btn" id="vsnd-status-wide" title="Open wide chart">Wide chart</button>
-          </h3>
-          <div class="vsnd-panel-body vsnd-status-compact" id="vsnd-by-status-body"></div>
-        </div>
-      </div>
 
-      <p class="lx-section">OPERATIONS</p>
-      <div class="lx-ops">
-        <div class="vsnd-panel" id="vsnd-inventory">
-          <h3>
-            Stock In / Out
-            <button type="button" class="btn inv-more vsnd-wide-btn" id="inv-wide-btn" title="Open wide chart">Wide chart</button>
-          </h3>
-          <div class="vsnd-panel-body vsnd-inv-compact" id="vsnd-last7-body"></div>
+        <div class="vsnd-panel lx-b-status" id="vsnd-by-status" data-wide-title="VSND by Status">
+          <h3>VSND by Status<button type="button" class="ix-wide-btn" data-wide-open="vsnd-by-status" title="Open wide">⤢ Wide</button></h3>
+          <div class="vsnd-panel-body vsnd-status-compact" id="vsnd-by-status-body" data-wide-body></div>
         </div>
-        <div class="vsnd-panel" id="vsnd-days-sales">
-          <h3>
-            Company / city <span class="hint" style="font-weight:600">· coordinator prints</span>
-            <button type="button" class="btn vsnd-wide-btn" id="vsnd-city-more" title="Open company cities">More</button>
-          </h3>
-          <div class="vsnd-panel-body" id="vsnd-aging-dist-body"></div>
-        </div>
-        <div class="vsnd-panel" id="vsnd-carrier">
-          <h3>الناقل <span class="hint" style="font-weight:600">· كل ما تم تسجيله لكل شركة</span></h3>
-          <div class="vsnd-panel-body" id="vsnd-region-body"></div>
-        </div>
-      </div>
 
-      <p class="lx-section">TEAM & DATA QUALITY</p>
-      <div class="lx-team">
-        <div class="vsnd-panel" id="vsnd-accuracy">
-          <h3>Entry Accuracy <span class="hint" style="font-weight:600">· /100 · audit + missing fields</span></h3>
-          <div class="vsnd-panel-body" id="vsnd-aging-body"></div>
+        <div class="vsnd-panel lx-b-carrier" id="vsnd-carrier" data-wide-title="الناقل" data-wide-sub="كل ما تم تسجيله لكل شركة">
+          <h3>الناقل <span class="hint" style="font-weight:600">· لكل شركة</span><button type="button" class="ix-wide-btn" data-wide-open="vsnd-carrier" title="Open wide">⤢ Wide</button></h3>
+          <div class="vsnd-panel-body" id="vsnd-region-body" data-wide-body></div>
         </div>
-        <div class="vsnd-panel" id="vsnd-display">
-          <h3>Display Counter <span class="hint" style="font-weight:600">· Ruba inventory</span></h3>
-          <div class="vsnd-panel-body" id="vsnd-emp-body"></div>
+
+        <div class="lx-b-team">
+          <div class="vsnd-panel" id="vsnd-accuracy" data-wide-title="Entry Accuracy" data-wide-sub="/100 · audit + missing fields">
+            <h3>Entry Accuracy<button type="button" class="ix-wide-btn" data-wide-open="vsnd-accuracy" title="Open wide">⤢ Wide</button></h3>
+            <div class="vsnd-panel-body" id="vsnd-aging-body" data-wide-body></div>
+          </div>
+          <div class="vsnd-panel" id="vsnd-display" data-wide-title="Display Counter" data-wide-sub="Ruba inventory">
+            <h3>Display Counter<button type="button" class="ix-wide-btn" data-wide-open="vsnd-display" title="Open wide">⤢ Wide</button></h3>
+            <div class="vsnd-panel-body" id="vsnd-emp-body" data-wide-body></div>
+          </div>
         </div>
       </div>
     </section>
@@ -642,6 +645,7 @@
   <script src="../scripts/check-note-field-layout.js"></script>
   <script src="shared.js?v=20261003scope2"></script>
   <script src="live.js?v=20261101a"></script>
-  <script src="admin.js?v=20261105a"></script>
+  <script src="admin-insights.js?v=20261129b"></script>
+  <script src="admin.js?v=20261129b"></script>
 </body>
 </html>
