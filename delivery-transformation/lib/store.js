@@ -22,14 +22,16 @@ function emptyStore() {
   };
 }
 
-const BACKUP_MS = 10 * 60 * 1000;
+  const BACKUP_MS = 10 * 60 * 1000;
 const BACKUP_SCAN_MS = 60 * 1000;
+const AUTO_BACKUP_MS = 800;
 
 function createStore(filePath) {
   let data = emptyStore();
   const sessions = new Map();
   const changeListeners = new Set();
   let backupTimer = null;
+  let autoBackupTimer = null;
 
   function backupPath() {
     return path.join(path.dirname(filePath), 'delivery-transformation-backup-last.json');
@@ -76,6 +78,14 @@ function createStore(filePath) {
       console.error('[delivery-transformation] save failed:', err.message);
       throw err;
     }
+    if (autoBackupTimer) clearTimeout(autoBackupTimer);
+    autoBackupTimer = setTimeout(() => {
+      autoBackupTimer = null;
+      try { writeBackup('auto'); } catch (err) {
+        console.error('[delivery-transformation] auto backup failed:', err.message);
+      }
+    }, AUTO_BACKUP_MS);
+    if (autoBackupTimer.unref) autoBackupTimer.unref();
     changeListeners.forEach((fn) => {
       try { fn(data.meta.updatedAt); } catch (_) { /* listener errors never break a save */ }
     });
@@ -290,23 +300,127 @@ function createStore(filePath) {
     return backupStatus();
   }
 
+  function unionPrints(primary, extra) {
+    const byId = new Map();
+    (extra || []).forEach((p) => { if (p && p.id) byId.set(String(p.id), p); });
+    (primary || []).forEach((p) => { if (p && p.id) byId.set(String(p.id), p); });
+    return [...byId.values()].sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+  }
+
+  function unionById(primary, extra) {
+    const byId = new Map();
+    let n = 0;
+    const put = (item) => {
+      if (!item || typeof item !== 'object') return;
+      const id = String(item.id || '').trim();
+      if (id) {
+        if (!byId.has(id)) byId.set(id, item);
+        return;
+      }
+      n += 1;
+      byId.set(`__anon_${n}`, item);
+    };
+    (extra || []).forEach(put);
+    (primary || []).forEach(put);
+    return [...byId.values()];
+  }
+
+  /** Fill empty fields only. Filled values stay as they are. */
+  function fillEmpty(target, incoming) {
+    if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) return false;
+    if (!target || typeof target !== 'object' || Array.isArray(target)) return false;
+    let changed = false;
+    Object.keys(incoming).forEach((key) => {
+      const val = incoming[key];
+      if (val == null || val === '') return;
+      if (val && typeof val === 'object' && !Array.isArray(val)) {
+        if (!target[key] || typeof target[key] !== 'object' || Array.isArray(target[key])) target[key] = {};
+        if (fillEmpty(target[key], val)) changed = true;
+        return;
+      }
+      const cur = target[key];
+      if (cur == null || cur === '') {
+        target[key] = val;
+        changed = true;
+      }
+    });
+    return changed;
+  }
+
+  /** Add new VINs. Existing VINs keep their filled fields. Nothing is dropped. */
+  function mergeVehicles(incoming) {
+    if (!incoming || typeof incoming !== 'object') return Object.keys(data.vehicles || {}).length;
+    Object.entries(incoming).forEach(([key, rec]) => {
+      if (!rec || typeof rec !== 'object') return;
+      const vin = String(rec.vin || key || '').trim();
+      const existing = (vin && getVehicle(vin)) || data.vehicles[key];
+      if (!existing) {
+        data.vehicles[key] = JSON.parse(JSON.stringify(rec));
+        return;
+      }
+      fillEmpty(existing, rec);
+    });
+    return Object.keys(data.vehicles || {}).length;
+  }
+
+  function mergeAttendance(incoming) {
+    if (!Array.isArray(data.attendance)) data.attendance = [];
+    if (!Array.isArray(incoming)) return data.attendance.length;
+    data.attendance = unionById(incoming, data.attendance);
+    return data.attendance.length;
+  }
+
+  function mergeAudit(incoming) {
+    if (!Array.isArray(data.audit)) data.audit = [];
+    if (!Array.isArray(incoming)) return data.audit.length;
+    data.audit = unionById(incoming, data.audit).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+    if (data.audit.length > 2000) data.audit.length = 2000;
+    return data.audit.length;
+  }
+
+  function mergeMeta(incoming) {
+    if (!incoming || typeof incoming !== 'object') return;
+    if (!data.meta || typeof data.meta !== 'object') data.meta = emptyStore().meta;
+    Object.keys(incoming).forEach((key) => {
+      const val = incoming[key];
+      if (val == null) return;
+      if (key === 'customCarriers' || key === 'customCities') {
+        const live = Array.isArray(data.meta[key]) ? data.meta[key] : [];
+        const extra = Array.isArray(val) ? val : [];
+        data.meta[key] = [...new Set([...live, ...extra].map((x) => String(x || '').trim()).filter(Boolean))];
+        return;
+      }
+      if (val && typeof val === 'object' && !Array.isArray(val)) {
+        if (!data.meta[key] || typeof data.meta[key] !== 'object' || Array.isArray(data.meta[key])) data.meta[key] = {};
+        fillEmpty(data.meta[key], val);
+        return;
+      }
+      if (data.meta[key] == null || data.meta[key] === '') data.meta[key] = val;
+    });
+  }
+
+  /** Add/update copies from a file. Existing copies with other ids are never dropped. */
+  function mergePrints(incoming) {
+    if (!Array.isArray(data.prints)) data.prints = [];
+    data.prints = unionPrints(incoming, data.prints);
+    return data.prints.length;
+  }
+
   function restoreLastBackup(by) {
     const snap = readLastBackup();
     if (!snap) throw new Error('No saved snapshot yet');
     const copy = JSON.parse(JSON.stringify(snap));
-    data = {
-      vehicles: copy.vehicles && typeof copy.vehicles === 'object' ? copy.vehicles : {},
-      audit: Array.isArray(copy.audit) ? copy.audit : [],
-      attendance: Array.isArray(copy.attendance) ? copy.attendance : [],
-      prints: Array.isArray(copy.prints) ? copy.prints : [],
-      meta: copy.meta && typeof copy.meta === 'object' ? copy.meta : emptyStore().meta,
-    };
+    mergeVehicles(copy.vehicles);
+    mergeAttendance(copy.attendance);
+    mergePrints(copy.prints);
+    mergeAudit(copy.audit);
+    if (copy.meta && typeof copy.meta === 'object') mergeMeta(copy.meta);
     if (!Array.isArray(data.meta.customCarriers)) data.meta.customCarriers = [];
     if (!Array.isArray(data.meta.customCities)) data.meta.customCities = [];
     pushAudit({
       user: by || 'Collector',
       action: 'restore_backup',
-      oldValue: 'live employee + coordinator',
+      oldValue: 'kept live entries · filled missing from snapshot',
       newValue: snap.savedAt || '',
     });
     save();
@@ -368,6 +482,11 @@ function createStore(filePath) {
     upsertVehicle,
     deleteVehicle,
     pushAudit,
+    mergePrints,
+    mergeVehicles,
+    mergeAttendance,
+    mergeAudit,
+    mergeMeta,
     readLastBackup,
     writeBackup,
     restoreLastBackup,

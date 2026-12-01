@@ -147,12 +147,17 @@ const WAREHOUSE_ZONE_CONFIG = Object.freeze({
 const WAREHOUSE_ZONES = Object.freeze(Object.keys(WAREHOUSE_ZONE_CONFIG));
 const MAX_DRAFTS = 2000;
 
-const {
-  MUTHAKARA_BRANCH_OPTIONS: DEFAULT_CITIES
-} = require('./scripts/muthakara-branch-options.js');
-const {
-  MUTHAKARA_CUSTOMER_OPTIONS: DEFAULT_COMPANIES
-} = require('./scripts/muthakara-customer-options.js');
+function loadOptionList(rel, exportName) {
+  try {
+    const mod = require(rel);
+    return Array.isArray(mod[exportName]) ? mod[exportName] : [];
+  } catch (err) {
+    console.error('[boot] optional list missing', rel, err && err.message);
+    return [];
+  }
+}
+const DEFAULT_CITIES = loadOptionList('./scripts/muthakara-branch-options.js', 'MUTHAKARA_BRANCH_OPTIONS');
+const DEFAULT_COMPANIES = loadOptionList('./scripts/muthakara-customer-options.js', 'MUTHAKARA_CUSTOMER_OPTIONS');
 
 function normalizeOptionName(name) {
   return String(name || '').trim().replace(/\s+/g, ' ');

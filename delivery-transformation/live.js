@@ -161,13 +161,13 @@
       <h3 style="margin:10px 0 6px;font-size:.85rem">Vehicle details</h3>
       <div class="drawer-grid">${row('VIN', esc(v.vin))}${rawHtml}</div>
       ${opsHtml}
-      ${isAdmin ? '<div style="margin-top:16px;display:flex;gap:8px"><button type="button" class="btn" id="drawer-delete" style="color:#b91c1c">Delete VIN</button></div>' : ''}
     `;
     back.classList.add('open');
     drawer.querySelector('#drawer-close').onclick = () => back.classList.remove('open');
 
     drawer.querySelectorAll('.cell-edit').forEach((el) => {
-      el.addEventListener('change', async () => {
+      let t;
+      const save = async () => {
         try {
           await api(`/vehicles/${encodeURIComponent(v.vin)}`, {
             method: 'PATCH',
@@ -178,19 +178,15 @@
         } catch (e) {
           alert(e.message || 'Save failed');
         }
-      });
-    });
-
-    const del = drawer.querySelector('#drawer-delete');
-    if (del) {
-      del.onclick = async () => {
-        if (!confirm(`Delete ${v.vin}?`)) return;
-        await api(`/vehicles/${encodeURIComponent(v.vin)}`, { method: 'DELETE' });
-        back.classList.remove('open');
-        toast('Deleted');
-        if (onSaved) onSaved();
       };
-    }
+      el.addEventListener('change', () => { clearTimeout(t); save(); });
+      if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+        el.addEventListener('input', () => {
+          clearTimeout(t);
+          t = setTimeout(save, 400);
+        });
+      }
+    });
   }
 
   function wireHeader(user) {

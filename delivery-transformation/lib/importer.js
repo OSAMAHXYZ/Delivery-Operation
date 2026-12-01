@@ -164,7 +164,7 @@ function displayCell(value, header) {
   return cellString(value);
 }
 
-/** Every Excel column on the row, including blanks, so VIN Finder can show the full upload. */
+/** Every Excel column on the row, including blanks. */
 function sheetColumns(header, row) {
   const head = Array.isArray(header) ? header : [];
   const cells = Array.isArray(row) ? row : [];

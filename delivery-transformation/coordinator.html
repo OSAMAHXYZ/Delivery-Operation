@@ -5,11 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>منسق التسليم — Delivery Transformation</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../delivery-hub/delivery-user-ui.css?v=20260906a" />
-  <link rel="stylesheet" href="coordinator.css?v=20261010a" />
+  <link rel="stylesheet" href="coordinator.css?v=20261130l" />
+  <link rel="stylesheet" href="ui-theme.css?v=20261130y" />
 </head>
-<body class="user-ui">
+<body class="user-ui dt-ui">
   <div id="gateLogin">
     <div class="gate-card">
       <div class="gate-eyebrow">Coordinator · Live Sheet</div>
@@ -34,6 +35,7 @@
     <div class="ws-shell">
       <div class="ws-topbar">
         <div class="ws-brand">
+          <span class="dt-mark" aria-hidden="true">T</span>
           <img src="../images/logo/toyota.png" alt="Toyota" onerror="this.style.display='none'" />
           <div>
             <h1>لوحة الترحيل <span class="live-pill" id="livePill" title="Live">● Live</span></h1>
@@ -42,7 +44,6 @@
         </div>
         <div class="ws-user-pill">
           <a href="index.html" class="btn-ghost">المركز</a>
-          <a href="inventory-managment.html" class="btn-ghost">المخزون</a>
           <strong id="loggedAs">مرحباً</strong>
           <button type="button" class="btn-ghost" id="btnLogout">خروج</button>
         </div>
@@ -62,6 +63,10 @@
         <button type="button" class="co-action co-action--display" id="btnDisplayInternal">
           <span class="co-action-ico" aria-hidden="true">🏷</span>
           <span class="co-action-text"><b>Display &amp; Internal</b><small>صالة عرض أو داخلي</small></span>
+        </button>
+        <button type="button" class="co-action co-action--printed" id="btnPrintedMemos">
+          <span class="co-action-ico" aria-hidden="true">📄</span>
+          <span class="co-action-text"><b>المذكرات التي تم طباعتها</b><small>عرض وتعديل عاجل — الأصل يبقى في الأرشيف</small></span>
         </button>
       </section>
 
@@ -118,6 +123,9 @@
         <button type="button" class="co-view-tab" id="tabLiveSheet" role="tab" aria-selected="false">
           Live Sheet <span class="co-view-ro">عرض فقط</span> <span class="co-view-count" id="tabLiveCount">0</span>
         </button>
+        <button type="button" class="co-view-tab" id="tabPrints" role="tab" aria-selected="false">
+          المذكرات <span class="co-view-count" id="tabPrintsCount">0</span>
+        </button>
       </nav>
 
       <section class="ws-section co-fleet-section" id="coFleetSection">
@@ -133,6 +141,7 @@
           <button type="button" class="fleet-expand-btn" id="fleet-fold-all">طي الكل</button>
           <button type="button" class="fleet-expand-btn" id="fleet-open-all">فتح الكل</button>
         </div>
+        <div class="dt-fleet-stage">
         <div class="fleet-companies" id="availableFleet"></div>
         <p class="ws-empty fleet-search-empty hidden" id="availableVinSearchEmpty">
           لا توجد نتائج مطابقة للبحث
@@ -140,6 +149,40 @@
             في حال عدم وجود السيارة اضغط هنا
           </button>
         </p>
+        </div>
+      </section>
+
+      <section class="ws-section co-prints-section hidden" id="coPrintsSection">
+        <div class="ws-section-head">
+          <h2>المذكرات التي تم طباعتها</h2>
+          <span class="hint">تعديل عاجل يعيد فتح المذكرة ويطبع نسخة جديدة — الأصل يبقى في أرشيف الأدمن</span>
+        </div>
+        <div class="fleet-search-wrap">
+          <input type="search" id="printedMemoSearch" class="fleet-search"
+            placeholder="ابحث برقم المذكرة أو الشاسيه أو الشركة…"
+            autocomplete="off" spellcheck="false" />
+          <span class="fleet-search-count" id="printedMemoCount"></span>
+        </div>
+        <div class="table-wrap co-prints-wrap">
+          <table class="coord-sheet co-prints-table" id="printedMemoTable">
+            <thead>
+              <tr>
+                <th>التاريخ</th>
+                <th>النسخة</th>
+                <th>رقم المذكرة</th>
+                <th>النوع</th>
+                <th>الشركة</th>
+                <th>المدينة</th>
+                <th>الشاسيه</th>
+                <th>بواسطة</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="printedMemoBody">
+              <tr><td colspan="9">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <section class="ws-section co-live-section hidden" id="coLiveSheetSection">
@@ -172,6 +215,7 @@
   <div id="mainApp" class="hidden">
     <nav class="page-nav no-print">
       <a href="#" class="page-nav-brand" id="brandHome">
+        <span class="dt-mark" aria-hidden="true">T</span>
         <img src="../images/logo/toyota.png" alt="Toyota" onerror="this.style.display='none'" />
         <span id="navTitle">مذكرة ترحيل السيارات</span>
       </a>
@@ -182,6 +226,7 @@
       <header class="hero no-print">
         <h1 id="printHeroTitle">مذكرة ترحيل السيارات</h1>
         <p id="printHeroHint">اكتب اسم الشركة · الفرع من مدينة الترحيل على Live Sheet · رقم المذكرة تلقائي من 1000</p>
+        <p class="print-urgent-banner hidden" id="printUrgentBanner"></p>
       </header>
 
       <div class="form-col">
@@ -422,6 +467,6 @@
   <script src="../scripts/muthakara-field-layout.js"></script>
   <script src="../scripts/check-note-field-layout.js"></script>
   <script src="shared.js?v=20261003scope2"></script>
-  <script src="coordinator.js?v=20261101a"></script>
+  <script src="coordinator.js?v=20261130l"></script>
 </body>
 </html>

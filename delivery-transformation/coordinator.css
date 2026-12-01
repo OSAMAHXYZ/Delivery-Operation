@@ -866,6 +866,22 @@ body.manual-form-mode .cars-table input.chassis-pick {
 .co-action--missing.is-highlight { box-shadow: 0 0 0 3px rgba(251,191,36,.45), 0 14px 34px rgba(0,0,0,.36); }
 .co-action--display { border-color: rgba(192,132,252,.6); background: linear-gradient(160deg, rgba(147,51,234,.36), rgba(76,29,149,.22)); }
 .co-action--display:hover { border-color: #e9d5ff; }
+.co-action--printed { border-color: rgba(45,212,191,.55); background: linear-gradient(160deg, rgba(13,148,136,.38), rgba(15,118,110,.22)); }
+.co-action--printed:hover { border-color: #99f6e4; }
+.co-prints-wrap { max-height: min(62vh, 640px); overflow: auto; }
+.co-prints-table .co-ver { font-size: .78rem; font-weight: 800; }
+.co-prints-table .co-ver--old { color: #64748b; }
+.co-prints-table .co-ver--edit { color: #0f766e; }
+.co-prints-table .is-old td { color: #64748b; }
+.print-urgent-banner {
+  margin: 10px 0 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #ecfdf5;
+  border: 1px solid #99f6e4;
+  color: #115e59;
+  font-weight: 700;
+}
 @media (max-width: 640px) {
   .co-action { max-width: none; }
 }

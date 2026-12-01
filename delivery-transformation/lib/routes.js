@@ -812,15 +812,23 @@ function createDeliveryTransformationRouter(opts = {}) {
     if (kind === 'display' && !label) {
       return res.status(400).json({ error: 'اختر المرفق: داخلي أو صالة عرض' });
     }
+    const editOf = String((req.body && req.body.editOf) || '').trim();
+    let prev = null;
+    if (editOf) {
+      prev = (store.data.prints || []).find((p) => p && p.id === editOf);
+      if (!prev) return res.status(404).json({ error: 'المذكرة غير موجودة' });
+    }
     const marked = [];
     raw.forEach((item) => {
       const v = store.getVehicle(item);
       if (!v) return;
       if (!v.ops) v.ops = emptyOps();
       if (kind !== 'warehouse') applyCoordinatorCarrier(v, printCompany, req.dtUser.name, now);
-      v.ops.coordinatorPrintedAt = now;
-      markDeliveryNote(store, v.vin);
-      v.ops.coordinatorPrintedBy = req.dtUser.name;
+      if (!prev) {
+        v.ops.coordinatorPrintedAt = now;
+        markDeliveryNote(store, v.vin);
+        v.ops.coordinatorPrintedBy = req.dtUser.name;
+      }
       v.ops.coordinatorPrintKind = kind;
       v.ops.coordinatorPrintLabel = label;
       if (kind === 'warehouse') {
@@ -830,7 +838,9 @@ function createDeliveryTransformationRouter(opts = {}) {
         v.ops.coordinatorPrintCompany = printCompany;
         v.ops.coordinatorPrintCity = printCity || String((v.ops.transferCity || '')).trim();
         if (printCompany) v.ops.carrier = printCompany;
-        if (invoiceNumber) v.ops.coordinatorPrintInvoice = invoiceNumber;
+        if (invoiceNumber || (prev && prev.invoiceNumber)) {
+          v.ops.coordinatorPrintInvoice = invoiceNumber || prev.invoiceNumber;
+        }
       }
       v.ops.updatedAt = now;
       v.ops.updatedBy = req.dtUser.name;
@@ -838,12 +848,12 @@ function createDeliveryTransformationRouter(opts = {}) {
       store.pushAudit({
         vin: v.vin,
         user: req.dtUser.name,
-        action: 'coordinator_print',
-        oldValue: '',
+        action: prev ? 'urgent_edit_print' : 'coordinator_print',
+        oldValue: prev ? prev.id : '',
         newValue: kind,
       });
     });
-    if (attendanceId) {
+    if (attendanceId && !prev) {
       const att = attendanceRows().find((e) => e.id === attendanceId);
       if (att && !att.usedAt) {
         att.usedAt = now;
@@ -863,8 +873,9 @@ function createDeliveryTransformationRouter(opts = {}) {
       ? [...new Set(raw.map((item) => normVin(item)).filter(Boolean))]
       : marked;
     if (printVins.length) {
-      store.data.prints.unshift({
-        id: `prn_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      const newId = `prn_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+      const rec = {
+        id: newId,
         at: now,
         kind,
         label,
@@ -881,18 +892,36 @@ function createDeliveryTransformationRouter(opts = {}) {
             remarks: (typed && String(typed.remarks || '').trim()) || '',
           };
         }),
-        printedBy: req.dtUser.name,
-        attendanceId,
-        invoiceNumber: kind === 'warehouse' ? '' : invoiceNumber,
+        printedBy: prev ? (prev.printedBy || req.dtUser.name) : req.dtUser.name,
+        attendanceId: prev ? (prev.attendanceId || '') : attendanceId,
+        invoiceNumber: kind === 'warehouse' ? '' : (prev && prev.invoiceNumber ? prev.invoiceNumber : invoiceNumber),
         snapshot: (() => {
           const snap = req.body && req.body.snapshot;
           if (!snap || typeof snap !== 'object') return null;
           try { return JSON.parse(JSON.stringify(snap)); } catch { return snap; }
         })(),
-      });
+      };
+      if (prev) {
+        rec.editedFrom = prev.editedFrom || prev.id;
+        rec.replaces = prev.id;
+        rec.revision = (Number(prev.revision) || 1) + 1;
+        rec.editedBy = req.dtUser.name;
+        rec.editedAt = now;
+        rec.urgent = true;
+        prev.supersededBy = newId;
+        prev.supersededAt = now;
+        store.pushAudit({
+          vin: (rec.vins[0] && rec.vins[0].vin) || '',
+          user: req.dtUser.name,
+          action: 'urgent_edit_print',
+          oldValue: prev.id,
+          newValue: newId,
+        });
+      }
+      store.data.prints.unshift(rec);
     }
-    if (printVins.length || attendanceId) store.save();
-    return res.json({ ok: true, vins: marked });
+    if (printVins.length || (attendanceId && !prev)) store.save();
+    return res.json({ ok: true, vins: marked, edited: !!prev });
   });
 
   /** Coordinator picked another company for VINs that Hanouf / Rasha already gave a الناقل — update the Live Sheet now. */
@@ -976,137 +1005,6 @@ function createDeliveryTransformationRouter(opts = {}) {
     if (result.error) return res.status(400).json({ error: result.error });
     store.save();
     return res.json({ ok: true, ...result, ...buildInventoryPayload(req.dtUser) });
-  });
-
-  function finderKey(value) {
-    return String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  }
-
-  const FINDER_RAW_FIELDS = [
-    ['salesAdvisor', 'S/A'],
-    ['product', 'Product'],
-    ['vin', 'VIN'],
-    ['salesOrder', 'Sales Order'],
-    ['gtLocation', 'GT Location'],
-    ['vehicleLocation', 'Vehicle Location'],
-    ['salesType', 'Sales Type'],
-    ['invoiceOwner', 'Invoice Owner'],
-    ['userName', 'Customer'],
-    ['proformaDate', 'Proforma Date'],
-    ['invoiceDate', 'Invoice Date'],
-    ['leadTime', 'Lead Time'],
-    ['phone', 'Phone'],
-    ['pic', 'PIC'],
-    ['date', 'Date'],
-  ];
-
-  function finderRawPayload(raw, ops, columns) {
-    const src = raw || {};
-    const vin = String(src.vin || '').trim();
-    const order = String(src.salesOrder || '').trim();
-    const full = Array.isArray(columns) && columns.length
-      ? columns.map((col) => ({
-        letter: String(col.letter || ''),
-        label: String(col.label || col.letter || ''),
-        value: String(col.value != null ? col.value : '').trim(),
-      }))
-      : FINDER_RAW_FIELDS.map(([key, label]) => ({
-        letter: '',
-        label,
-        value: String(src[key] != null ? src[key] : '').trim(),
-      }));
-    return {
-      vin,
-      order,
-      status: String((ops && ops.opsStatus) || '').trim(),
-      employee: String((ops && ops.assignedEmployeeName) || '').trim(),
-      full: Array.isArray(columns) && columns.length > 0,
-      raw: full,
-    };
-  }
-
-  function collectFinderRows(q) {
-    const seen = new Set();
-    const rows = [];
-    const push = (raw, ops, columns) => {
-      const vin = String((raw && raw.vin) || '').trim();
-      const order = String((raw && raw.salesOrder) || '').trim();
-      const vinKey = finderKey(vin);
-      const orderKey = finderKey(order);
-      if (!vinKey.includes(q) && !orderKey.includes(q)) return;
-      const id = [
-        vinKey,
-        orderKey,
-        finderKey(raw && raw.userName),
-        finderKey(raw && raw.proformaDate),
-      ].join('|');
-      if (seen.has(id)) return;
-      seen.add(id);
-      const row = finderRawPayload({ ...(raw || {}), vin: vin || (raw && raw.vin) || '' }, ops, columns);
-      row.exact = vinKey === q || orderKey === q;
-      rows.push(row);
-    };
-    const index = salesRawIndex();
-    store.allVehicles().forEach((v) => {
-      const saved = index[v.storeKey] || index[normVin(v.vin)];
-      const merged = { ...(v.raw || {}) };
-      if (saved && saved.raw) {
-        Object.entries(saved.raw).forEach(([k, val]) => {
-          if (val !== '' && val != null) merged[k] = val;
-        });
-      }
-      merged.vin = v.vin;
-      push(merged, v.ops, saved && saved.columns);
-    });
-    Object.values(index).forEach((saved) => {
-      if (!saved || !saved.raw) return;
-      push({ ...saved.raw, vin: saved.vin || saved.raw.vin }, null, saved.columns);
-    });
-    Object.values(pendingMap()).forEach((pending) => {
-      if (!pending || !pending.raw) return;
-      push({ ...pending.raw, vin: pending.vin || pending.raw.vin }, null, pending.columns);
-    });
-    return rows
-      .sort((a, b) => Number(b.exact) - Number(a.exact) || String(a.vin).localeCompare(String(b.vin)))
-      .slice(0, 20)
-      .map(({ exact, ...row }) => row);
-  }
-
-  /** VIN Finder — full Sales Raw row uploaded from employee.html. */
-  router.get('/vin-finder', (req, res) => {
-    const rawQ = String((req.query && (req.query.q || req.query.vin || req.query.order)) || '').trim();
-    const q = finderKey(rawQ);
-    if (q.length < 4) {
-      return res.status(400).json({ error: 'Type at least 4 characters of the VIN or order number' });
-    }
-    const rows = collectFinderRows(q);
-    return res.json({ q: rawQ, total: rows.length, rows });
-  });
-
-  /**
-   * Batch VIN Finder — exact order-number or VIN matches only (same Live Sheet fields as /vin-finder).
-   * body: { keys: string[] } → { results: { [normalisedKey]: { vin, order, status, employee } } }
-   */
-  router.post('/vin-finder/lookup', (req, res) => {
-    const raw = Array.isArray(req.body && req.body.keys) ? req.body.keys : [];
-    const wanted = new Set(raw.slice(0, 3000).map(finderKey).filter((k) => k.length >= 4));
-    const results = {};
-    if (wanted.size) {
-      store.allVehicles().forEach((v) => {
-        const row = {
-          vin: v.vin,
-          order: String((v.raw && v.raw.salesOrder) || '').trim(),
-          status: String((v.ops && v.ops.opsStatus) || '').trim(),
-          employee: String((v.ops && v.ops.assignedEmployeeName) || '').trim(),
-        };
-        [finderKey(v.vin), finderKey(row.order)].forEach((k) => {
-          if (!k || !wanted.has(k)) return;
-          const prev = results[k];
-          if (!prev || (!prev.status && row.status)) results[k] = row;
-        });
-      });
-    }
-    return res.json({ total: Object.keys(results).length, results });
   });
 
   /** Live Sheet — every role can list; edit only admin/employee via PATCH */
@@ -1717,10 +1615,9 @@ function createDeliveryTransformationRouter(opts = {}) {
     let changed = false;
     Object.entries(incoming || {}).forEach(([k, val]) => {
       if (val === '' || val == null) return;
-      if (String(v.raw[k] ?? '') !== String(val)) {
-        v.raw[k] = val;
-        changed = true;
-      }
+      if (String(v.raw[k] || '').trim()) return;
+      v.raw[k] = val;
+      changed = true;
     });
     v.raw.vin = v.vin;
     if (changed) v.rawUpdatedAt = now;
@@ -1959,11 +1856,11 @@ function createDeliveryTransformationRouter(opts = {}) {
         }
         if (!isCurrent && !takeLastMonth) {
           if (v && !isLastMonth) {
-            // Already on the Live Sheet from an older month: refresh non-blank details, never clear or reassign.
+            // Already on the Live Sheet from an older month: fill empty details only, never clear or reassign.
             if (!v.raw) v.raw = emptyRaw();
             let changed = false;
             Object.entries(item.raw).forEach(([k, val]) => {
-              if (!val || String(v.raw[k] ?? '') === String(val)) return;
+              if (!val || String(v.raw[k] || '').trim()) return;
               v.raw[k] = val;
               changed = true;
             });
@@ -2197,10 +2094,9 @@ function createDeliveryTransformationRouter(opts = {}) {
         let changed = false;
         Object.entries(item.raw).forEach(([k, val]) => {
           if (val === '' || val == null) return;
-          if (String(v.raw[k] ?? '') !== String(val)) {
-            v.raw[k] = val;
-            changed = true;
-          }
+          if (String(v.raw[k] || '').trim()) return;
+          v.raw[k] = val;
+          changed = true;
         });
         if (changed) {
           v.rawUpdatedAt = now;
@@ -2209,12 +2105,8 @@ function createDeliveryTransformationRouter(opts = {}) {
         }
       });
 
-      summary.clearedCancels = clearMissingCancelRows(
-        new Set(parsed.items.map((item) => normVin(item.vin))),
-        req.dtUser.name,
-        now,
-      );
-      summary.clearedCancel = summary.clearedCancels.length;
+      summary.clearedCancels = [];
+      summary.clearedCancel = 0;
       summary.replacements = [];
       summary.removedCancel = 0;
 
@@ -2233,7 +2125,7 @@ function createDeliveryTransformationRouter(opts = {}) {
         user: req.dtUser.name,
         action: 'upload_sales_raw',
         oldValue: filename,
-        newValue: `${summary.matched} matched · ${summary.updated} updated · ${summary.assignable} to Assignment · ${summary.clearedCancel} الغاء cleared · ${summary.cancelReview} الغاء changed for review`,
+        newValue: `${summary.matched} matched · ${summary.updated} updated · ${summary.assignable} to Assignment · ${summary.cancelReview} الغاء kept for review`,
       });
       store.save();
       summary.pendingTotal = Object.keys(pending).length;
@@ -2539,11 +2431,12 @@ function createDeliveryTransformationRouter(opts = {}) {
     allCarriers().forEach((c) => stat(c));
     const vinRow = (v, status) => {
       const ops = v.ops || {};
+      const raw = v.raw || {};
       return {
         vin: v.vin,
         status,
-        product: (v.raw && v.raw.product) || '',
-        customer: (v.raw && v.raw.userName) || '',
+        product: raw.product || '',
+        customer: raw.userName || '',
         city: String(ops.coordinatorPrintCity || ops.transferCity || '').trim(),
         carrier: String(ops.carrier || '').trim(),
         changedFrom: String(ops.carrierChangedFrom || '').trim(),
@@ -2553,6 +2446,10 @@ function createDeliveryTransformationRouter(opts = {}) {
         printedBy: ops.coordinatorPrintedBy || '',
         invoice: ops.coordinatorPrintInvoice || '',
         label: ops.coordinatorPrintLabel || '',
+        proformaDate: raw.proformaDate || raw.date || '',
+        invoiceDate: raw.invoiceDate || '',
+        assignedAt: ops.assignedAt || '',
+        sheetMonth: ops.sheetMonth || '',
       };
     };
     vehicles.forEach((v) => {
@@ -2662,6 +2559,109 @@ function createDeliveryTransformationRouter(opts = {}) {
     }
     store.save();
     return res.json({ ok: true, carriers: allCarriers(), cities: allCities() });
+  });
+
+  function publicPrint(p, { snapshot = false } = {}) {
+    if (!p) return null;
+    const out = {
+      id: p.id,
+      at: p.at,
+      kind: p.kind,
+      label: p.label || '',
+      company: p.company || '',
+      city: p.city || '',
+      vins: p.vins || [],
+      printedBy: p.printedBy || '',
+      invoiceNumber: p.invoiceNumber || '',
+      attendanceId: p.attendanceId || '',
+      note: p.note || '',
+      editedFrom: p.editedFrom || '',
+      replaces: p.replaces || '',
+      revision: Number(p.revision) || (p.editedFrom ? 2 : 1),
+      editedBy: p.editedBy || '',
+      editedAt: p.editedAt || '',
+      supersededBy: p.supersededBy || '',
+      supersededAt: p.supersededAt || '',
+      urgent: !!p.urgent,
+    };
+    if (snapshot) out.snapshot = p.snapshot || null;
+    return out;
+  }
+
+  router.get('/prints', auth, (req, res) => {
+    if (!canCoordinate(req.dtUser) && req.dtUser.role !== 'admin') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    let list = store.data.prints || [];
+    const month = String((req.query && req.query.month) || '').slice(0, 7);
+    if (/^\d{4}-\d{2}$/.test(month)) {
+      list = list.filter((p) => String(p.at || '').slice(0, 7) === month || String(p.editedAt || '').slice(0, 7) === month);
+    }
+    const mine = String((req.query && req.query.mine) || '') === '1';
+    if (mine) {
+      const name = String(req.dtUser.name || '');
+      list = list.filter((p) => p.printedBy === name || p.editedBy === name);
+    }
+    return res.json({ prints: list.map((p) => publicPrint(p)) });
+  });
+
+  router.get('/prints/:id', auth, (req, res) => {
+    if (!canCoordinate(req.dtUser) && req.dtUser.role !== 'admin') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const id = String((req.params && req.params.id) || '').trim();
+    const print = (store.data.prints || []).find((p) => p && p.id === id);
+    if (!print) return res.status(404).json({ error: 'المذكرة غير موجودة' });
+    return res.json({ print: publicPrint(print, { snapshot: true }) });
+  });
+
+  router.put('/prints/:id', auth, requireRole('admin'), (req, res) => {
+    if (!Array.isArray(store.data.prints)) store.data.prints = [];
+    const id = String((req.params && req.params.id) || '').trim();
+    const print = store.data.prints.find((p) => p && p.id === id);
+    if (!print) return res.status(404).json({ error: 'Archive copy not found' });
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const keep = (incoming, prev) => {
+      if (incoming == null) return prev;
+      const s = String(incoming).trim();
+      return s || prev;
+    };
+    const next = {
+      company: keep(body.company, print.company),
+      city: keep(body.city, print.city),
+      invoiceNumber: keep(body.invoiceNumber, print.invoiceNumber),
+      note: keep(body.note, print.note),
+    };
+    const oldValue = [print.company, print.city, print.invoiceNumber, print.note].join(' · ');
+    print.company = next.company || print.company || '';
+    print.city = next.city || print.city || '';
+    print.invoiceNumber = next.invoiceNumber || print.invoiceNumber || '';
+    print.note = next.note != null ? next.note : (print.note || '');
+    print.updatedAt = new Date().toISOString();
+    print.updatedBy = req.dtUser.name;
+    store.pushAudit({
+      vin: (print.vins && print.vins[0] && (print.vins[0].vin || print.vins[0])) || '',
+      user: req.dtUser.name,
+      action: 'edit_print_archive',
+      oldValue,
+      newValue: [print.company, print.city, print.invoiceNumber, print.note].join(' · '),
+    });
+    store.save();
+    return res.json({ ok: true, print });
+  });
+
+  router.get('/export/archive', auth, requireRole('admin'), (req, res) => {
+    const month = String((req.query && req.query.month) || '').slice(0, 7);
+    let prints = store.data.prints || [];
+    if (/^\d{4}-\d{2}$/.test(month)) {
+      prints = prints.filter((p) => String(p.at || '').slice(0, 7) === month);
+    }
+    const wb = exportExcel.buildArchiveWorkbook({
+      prints,
+      carriers: allCarriers(),
+      cities: allCities(),
+    });
+    return sendXlsx(res, wb, `DT-Archive-${month || exportExcel.stamp()}.xlsx`);
   });
 
   router.post('/vehicles', auth, requireRole('admin'), (req, res) => {
@@ -2947,36 +2947,13 @@ function createDeliveryTransformationRouter(opts = {}) {
     return res.json({ ok: true, results });
   });
 
-  /** Remove selected VINs from the Live Sheet; a full snapshot is kept in the audit log. */
-  router.post('/remove', auth, requireRole('admin', 'hanouf', 'employee'), (req, res) => {
-    const vins = selectedVins(req);
-    if (!vins.length) return res.status(400).json({ error: 'Select at least one VIN' });
-    const results = vins.map((vin) => {
-      const v = store.getVehicle(vin);
-      if (!v) return { vin, ok: false, error: 'VIN not found' };
-      store.deleteVehicle(vin);
-      store.pushAudit({
-        vin, user: req.dtUser.name, action: 'remove_vin', oldValue: JSON.stringify(v), newValue: '',
-      });
-      return { vin, ok: true };
-    });
-    store.save();
-    return res.json({ ok: true, results });
+  /** VINs stay on the Live Sheet. Existing entries are never deleted. */
+  router.post('/remove', auth, requireRole('admin', 'hanouf', 'employee'), (_req, res) => {
+    return res.status(403).json({ error: 'VINs are kept. Existing entries are not deleted.' });
   });
 
-  router.delete('/vehicles/:vin', auth, requireRole('admin'), (req, res) => {
-    const key = normVin(req.params.vin);
-    if (!store.getVehicle(key)) return res.status(404).json({ error: 'VIN not found' });
-    store.deleteVehicle(key);
-    store.pushAudit({
-      vin: key,
-      user: req.dtUser.name,
-      action: 'delete_vin',
-      oldValue: key,
-      newValue: '',
-    });
-    store.save();
-    return res.json({ ok: true });
+  router.delete('/vehicles/:vin', auth, requireRole('admin'), (_req, res) => {
+    return res.status(403).json({ error: 'VINs are kept. Existing entries are not deleted.' });
   });
 
   // ——— Assignment: auto-suggest by sales type, Hanouf confirms ———
@@ -3741,11 +3718,20 @@ function createDeliveryTransformationRouter(opts = {}) {
   }
 
   router.get('/export/data', auth, requireRole('admin'), (req, res) => {
-    const list = store.allVehicles().slice().sort((a, b) => sheetStatusRank(a) - sheetStatusRank(b)
+    const month = String((req.query && req.query.month) || '').trim().slice(0, 7);
+    let list = store.allVehicles();
+    if (/^\d{4}-\d{2}$/.test(month)) list = list.filter((v) => inMonth(v, month));
+    list.sort((a, b) => sheetStatusRank(a) - sheetStatusRank(b)
       || String((a.raw && (a.raw.proformaDate || a.raw.date)) || '').localeCompare(String((b.raw && (b.raw.proformaDate || b.raw.date)) || ''))
       || String(a.vin).localeCompare(String(b.vin)));
-    const pending = (store.data.meta && store.data.meta.pendingAssignments) || {};
-    const wb = exportExcel.buildDataWorkbook(list, store.data.prints || [], pending);
+    const prints = /^\d{4}-\d{2}$/.test(month)
+      ? (store.data.prints || []).filter((p) => String(p.at || '').slice(0, 7) === month)
+      : (store.data.prints || []);
+    const pendingAll = (store.data.meta && store.data.meta.pendingAssignments) || {};
+    const pending = /^\d{4}-\d{2}$/.test(month)
+      ? Object.fromEntries(Object.entries(pendingAll).filter(([vin]) => list.some((v) => String(v.vin || '').toUpperCase() === String(vin).toUpperCase())))
+      : pendingAll;
+    const wb = exportExcel.buildDataWorkbook(list, prints, pending);
     return sendXlsx(res, wb, `DT-Printed-Live-Assignments-${exportExcel.stamp()}.xlsx`);
   });
 
@@ -3801,14 +3787,11 @@ function createDeliveryTransformationRouter(opts = {}) {
           pending: Object.keys((store.data.meta && store.data.meta.pendingAssignments) || {}).length,
         });
       }
-      const live = store.data;
-      live.vehicles = parsed.vehicles;
-      live.attendance = parsed.attendance;
-      live.prints = parsed.prints;
-      live.audit = parsed.audit;
-      live.meta = parsed.meta && typeof parsed.meta === 'object' ? parsed.meta : {};
-      if (!Array.isArray(live.meta.customCarriers)) live.meta.customCarriers = [];
-      if (!Array.isArray(live.meta.customCities)) live.meta.customCities = [];
+      store.mergeVehicles(parsed.vehicles);
+      store.mergeAttendance(parsed.attendance);
+      store.mergePrints(parsed.prints);
+      store.mergeAudit(parsed.audit);
+      store.mergeMeta(parsed.meta);
       store.pushAudit({
         vin: '',
         user: req.dtUser.name,
@@ -4157,7 +4140,12 @@ function createDeliveryTransformationRouter(opts = {}) {
 
   router.get('/audit', auth, requireRole('admin'), (req, res) => {
     const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
-    res.json({ rows: (store.data.audit || []).slice(0, limit) });
+    const month = String((req.query && req.query.month) || '').trim().slice(0, 7);
+    let rows = store.data.audit || [];
+    if (/^\d{4}-\d{2}$/.test(month)) {
+      rows = rows.filter((a) => String((a && a.at) || '').slice(0, 7) === month);
+    }
+    res.json({ rows: rows.slice(0, limit) });
   });
 
   return { router, store };

@@ -775,10 +775,6 @@
     });
   }
 
-  function canUseInventory() {
-    return !!(state.user && state.user.canInventory);
-  }
-
   // ——— Nav / views ———
   function navItems() {
     return [
@@ -802,7 +798,6 @@
           : 'Appointment',
       }] : []),
       ...(canChangePasswords() ? [{ id: 'passwords', label: 'Passwords' }] : []),
-      ...(canUseInventory() ? [{ href: 'inventory-managment.html', label: 'Inventory' }] : []),
     ];
   }
 
@@ -860,7 +855,7 @@
       assignment: ['Assignment', 'Proforma Date filled · Invoice Date empty · الغاء changes are reviewed, then assigned the same way'],
       targets: ['Team Targets', 'Each employee · VINs by sales type · total · target · Ach%'],
       upload: ['Upload VINs', `Delivery sheet · ${state.meta.currentMonth || 'this month'} and ${state.meta.previousMonth || 'last month'} proformas are all uploaded`],
-      'sales-raw': ['Sales Raw', 'Updates location and imported data on every VIN · a removed الغاء VIN is cleared'],
+      'sales-raw': ['Sales Raw', 'Fills empty imported fields · existing entries stay · VINs are never deleted'],
       appointment: ['Appointment', 'Guest Exp = Yes · set date, time, and a timer for everyone'],
     };
     const t = titles[view] || ['Delivery Transformation', ''];
@@ -1324,7 +1319,7 @@
           <button type="button" class="btn" id="go-assignment">Open Assignment</button></p>` : ''}
         ${(s.cancelReviews || []).map((r) => `<p><b>${esc(r.vin)}</b> was الغاء for ${esc(r.was || '—')}. It changed to ${esc(r.now || '—')}. Review it, then assign it separately.</p>`).join('')}
         ${(s.clearedCancels || []).length ? `<p>${(s.clearedCancels || []).map((vin) => `<b>${esc(vin)}</b>`).join(', ')} removed from Sales Raw · imported columns cleared.</p>` : ''}
-        <p class="hint" style="margin-top:8px">Location and the other imported fields are updated on every VIN. A blank cell does not clear a saved value. A الغاء VIN missing from the file is cleared. A الغاء VIN for another customer is kept as its own row.</p>`;
+        <p class="hint" style="margin-top:8px">A blank cell does not clear a saved value. Existing entries stay as they are and are never deleted. New VINs are added. A الغاء VIN for another customer is kept as its own row.</p>`;
       const go = $('#go-assignment');
       if (go) go.addEventListener('click', () => setView('assignment'));
       await loadImportPanels();

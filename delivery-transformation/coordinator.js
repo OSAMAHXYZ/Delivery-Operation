@@ -39,6 +39,9 @@
   let salesRawLoading = false;
   let vinCarrier = {};
   let lastLock = '';
+  let editingPrintId = '';
+  let printedMemos = [];
+  let printedMemoQuery = '';
   const fieldEls = {};
 
   function showView(name) {
@@ -156,16 +159,18 @@
   }
 
   function setViewTab(tab) {
-    viewTab = tab === 'live' ? 'live' : 'fleet';
+    viewTab = tab === 'live' ? 'live' : tab === 'prints' ? 'prints' : 'fleet';
     const live = viewTab === 'live';
-    [['tabFleet', !live], ['tabLiveSheet', live]].forEach(([id, on]) => {
+    const prints = viewTab === 'prints';
+    [['tabFleet', viewTab === 'fleet'], ['tabLiveSheet', live], ['tabPrints', prints]].forEach(([id, on]) => {
       const el = $(id);
       if (!el) return;
       el.classList.toggle('is-active', on);
       el.setAttribute('aria-selected', on ? 'true' : 'false');
     });
-    $('coFleetSection').classList.toggle('hidden', live);
-    $('coLiveSheetSection').classList.toggle('hidden', !live);
+    if ($('coFleetSection')) $('coFleetSection').classList.toggle('hidden', viewTab !== 'fleet');
+    if ($('coLiveSheetSection')) $('coLiveSheetSection').classList.toggle('hidden', !live);
+    if ($('coPrintsSection')) $('coPrintsSection').classList.toggle('hidden', !prints);
     try { sessionStorage.setItem('dt_co_view', viewTab); } catch (_) { /* ignore */ }
     if (live) {
       loadLiveSheetView().catch((e) => {
@@ -173,6 +178,78 @@
         if (hint) hint.textContent = e.message || 'تعذر تحميل Live Sheet';
       });
     }
+    if (prints) loadPrintedMemos().catch((e) => alert(e.message));
+  }
+
+  function printKindAr(p) {
+    if (!p) return 'مذكرة';
+    if (p.kind === 'warehouse') return 'مستودع';
+    if (p.kind === 'display') return p.label === 'داخلي' ? 'داخلي' : 'صالة عرض';
+    return 'مذكرة ترحيل';
+  }
+
+  function printVersionLabel(p) {
+    if (p && p.editedFrom) return `تعديل ${p.revision || 2}`;
+    if (p && p.supersededBy) return 'أصلية';
+    return 'أصلية';
+  }
+
+  function fmtPrintWhen(iso) {
+    if (!iso) return '—';
+    try {
+      return new Date(iso).toLocaleString('en-GB', {
+        day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+      });
+    } catch (_) {
+      return String(iso).slice(0, 16);
+    }
+  }
+
+  async function loadPrintedMemos() {
+    const data = await api('/prints');
+    printedMemos = data.prints || [];
+    if ($('tabPrintsCount')) $('tabPrintsCount').textContent = String(printedMemos.length);
+    renderPrintedMemos();
+  }
+
+  function renderPrintedMemos() {
+    const host = $('printedMemoBody');
+    if (!host) return;
+    const q = printedMemoQuery.trim().toLowerCase();
+    const rows = printedMemos.filter((p) => {
+      if (!q) return true;
+      const vins = (p.vins || []).map((v) => v.vin || v).join(' ');
+      return [p.invoiceNumber, p.company, p.city, p.printedBy, p.editedBy, p.kind, vins, printKindAr(p)].join(' ').toLowerCase().includes(q);
+    });
+    if ($('printedMemoCount')) $('printedMemoCount').textContent = `${rows.length} مذكرة`;
+    if (!printedMemos.length) {
+      host.innerHTML = '<tr><td colspan="9">لا توجد مذكرات مطبوعة بعد</td></tr>';
+      return;
+    }
+    if (!rows.length) {
+      host.innerHTML = `<tr><td colspan="9">لا نتائج لـ “${esc(printedMemoQuery)}”</td></tr>`;
+      return;
+    }
+    host.innerHTML = rows.map((p) => {
+      const vins = (p.vins || []).map((v) => v.vin || v).filter(Boolean).join(' · ') || '—';
+      const edited = !!p.editedFrom;
+      const old = !!p.supersededBy && !edited;
+      const who = edited ? (p.editedBy || p.printedBy || '—') : (p.printedBy || '—');
+      return `<tr class="${old ? 'is-old' : ''}" data-print-id="${esc(p.id)}">
+        <td>${esc(fmtPrintWhen(p.at))}</td>
+        <td><span class="co-ver ${edited ? 'co-ver--edit' : 'co-ver--old'}">${esc(printVersionLabel(p))}</span></td>
+        <td>${esc(p.invoiceNumber || '—')}</td>
+        <td>${esc(printKindAr(p))}</td>
+        <td>${esc(p.company || '—')}</td>
+        <td>${esc(p.city || '—')}</td>
+        <td class="vin-ltr">${esc(vins)}</td>
+        <td>${esc(who)}</td>
+        <td><button type="button" class="btn-ghost" data-edit-print="${esc(p.id)}">تعديل عاجل</button></td>
+      </tr>`;
+    }).join('');
+    host.querySelectorAll('[data-edit-print]').forEach((b) => {
+      b.addEventListener('click', () => openPrintedMemo(b.dataset.editPrint).catch((e) => alert(e.message)));
+    });
   }
 
   function carrierOf(r) {
@@ -907,7 +984,7 @@ Average: ${avg == null ? '—' : avg + ' days'}">
     return String($('branch_to').value || '').trim();
   }
 
-  /** Every company with how many cars it took — independent of attendance.html check-ins. */
+  /** Every company with how many cars it took. */
   async function loadAttendanceOptions() {
     if (isWarehouse()) return;
     lastLock = assignedCarrier();
@@ -1284,7 +1361,9 @@ Average: ${avg == null ? '—' : avg + ' days'}">
     if (!validatePrintFields()) return;
     const printedVins = getSelectedVins();
     let invoiceNumber = '';
-    if (!isWarehouse()) {
+    if (editingPrintId) {
+      invoiceNumber = String(($('invoice_number') && $('invoice_number').value) || '').trim();
+    } else if (!isWarehouse()) {
       try {
         const issued = await api('/print-invoice', { method: 'POST', json: { vin: printedVins[0] || '' } });
         invoiceNumber = String(issued.invoiceNumber || '');
@@ -1309,6 +1388,7 @@ Average: ${avg == null ? '—' : avg + ' days'}">
           city: isWarehouse() ? '' : attendanceCity(),
           invoiceNumber,
           snapshot,
+          editOf: editingPrintId || undefined,
         },
       });
       if (!isWarehouse()) claimedAttendanceId = '';
@@ -1334,6 +1414,7 @@ Average: ${avg == null ? '—' : avg + ' days'}">
       copiesContainer.appendChild(clone);
     }
     document.body.insertBefore(copiesContainer, document.body.firstChild);
+    const wasEdit = !!editingPrintId;
     const finish = () => {
       cleanupPrintCopies();
       window.removeEventListener('afterprint', finish);
@@ -1343,7 +1424,8 @@ Average: ${avg == null ? '—' : avg + ' days'}">
       const search = $('availableVinSearch');
       if (search) search.value = '';
       showView('workspace');
-      refreshWorkspace();
+      if (wasEdit) setViewTab('prints');
+      else refreshWorkspace();
     };
     const waitImages = Promise.all([...copiesContainer.querySelectorAll('img')].map((img) => (
       img.complete ? Promise.resolve() : new Promise((done) => {
@@ -1435,6 +1517,12 @@ Average: ${avg == null ? '—' : avg + ' days'}">
     vinCarrier = {};
     lastLock = '';
     memoSource = 'live';
+    editingPrintId = '';
+    const banner = $('printUrgentBanner');
+    if (banner) {
+      banner.classList.add('hidden');
+      banner.textContent = '';
+    }
     $('company_rep').disabled = false;
     $('company_rep').classList.remove('is-locked');
     renderCompanyLockHint();
@@ -1785,6 +1873,80 @@ Average: ${avg == null ? '—' : avg + ' days'}">
     $('company_rep').focus();
   }
 
+  async function openPrintedMemo(id) {
+    const data = await api(`/prints/${encodeURIComponent(id)}`);
+    const print = data.print;
+    if (!print) throw new Error('المذكرة غير موجودة');
+    resetPrintForm();
+    editingPrintId = print.id;
+    const mode = print.kind === 'warehouse' ? 'warehouse' : print.kind === 'display' ? 'display' : 'sheet';
+    setPrintMode(mode);
+    const snap = print.snapshot || {};
+    fill('doc_date', snap.doc_date || (print.at || '').slice(0, 10) || fillTodayTimes());
+    fill('invoice_number', print.invoiceNumber || snap.invoice_number || '');
+    fill('dep_hour', snap.dep_hour || '');
+    fill('dep_minute', snap.dep_minute || '');
+    fill('company_rep', snap.company_rep || print.company || '');
+    fill('customer_name', snap.customer_name || '');
+    fill('transfer_date', snap.transfer_date || '');
+    fill('corresponding_date', snap.corresponding_date || '');
+    fill('day_name', snap.day_name || '');
+    fill('trailer_number', snap.trailer_number || '');
+    fill('branch_to', snap.branch_to || print.city || '');
+    fill('attachments', snap.attachments || '');
+    setBranchEditable(mode !== 'sheet' || !String(snap.branch_to || print.city || '').trim());
+    claimedAttendanceId = '';
+    const form = $('deliveryForm');
+    (snap.cars || print.vins || []).forEach((c, i) => {
+      if (i >= AR_NUMS.length) return;
+      const model = form.querySelector(`[name="car_model_${i}"]`);
+      const chassis = form.querySelector(`[name="car_chassis_${i}"]`);
+      const plate = form.querySelector(`[name="car_plate_${i}"]`);
+      const remarks = form.querySelector(`[name="car_remarks_${i}"]`);
+      if (model) model.value = (c && (c.model || c.product)) || '';
+      if (chassis) {
+        chassis.value = (c && (c.chassis || c.vin)) || '';
+        if (mode === 'sheet') chassis.readOnly = true;
+      }
+      if (plate) plate.value = (c && c.plate) || '';
+      if (remarks) remarks.value = (c && c.remarks) || '';
+      const vin = String((c && (c.chassis || c.vin)) || '').trim().toUpperCase();
+      if (vin) vinCarrier[vin] = String(print.company || snap.company_rep || '').trim();
+    });
+    if (mode === 'display' && snap.attachments) {
+      document.querySelectorAll('input[name="display_opt"]').forEach((el) => {
+        el.checked = el.value === snap.attachments || (snap.attachments === 'عرض' && el.value === 'صالة عرض');
+      });
+    }
+    if (mode === 'manual' && snap.attachments) {
+      document.querySelectorAll('input[name="attach_opt"]').forEach((el) => {
+        el.checked = el.value === snap.attachments;
+      });
+    }
+    const wh = snap.warehouse || {};
+    fill('wh_owner_name', wh.owner_name || '');
+    fill('wh_user_name', wh.user_name || '');
+    fill('wh_user_phone', wh.user_phone || '');
+    fill('wh_user_id', wh.user_id || '');
+    fill('wh_print_date', wh.print_date || '');
+    fill('wh_print_time', wh.print_time || '');
+    await loadAttendanceOptions();
+    if (snap.company_rep || print.company) fill('company_rep', snap.company_rep || print.company || '');
+    if (snap.customer_name) fill('customer_name', snap.customer_name);
+    syncCarCount();
+    if (!overlayReady) buildOverlay();
+    updatePreview();
+    const banner = $('printUrgentBanner');
+    if (banner) {
+      banner.classList.remove('hidden');
+      banner.textContent = `تعديل عاجل للمذكرة ${print.invoiceNumber || ''} — النسخة الأصلية تبقى في الأرشيف`;
+    }
+    $('btnPrint').textContent = '🖨 طباعة التعديل العاجل';
+    $('btnPrint2').textContent = '🖨 طباعة التعديل العاجل';
+    showView('detail');
+    window.scrollTo(0, 0);
+  }
+
   async function openDetail(vin) {
     const { vehicle: v } = await api(`/vehicles/${encodeURIComponent(vin)}`);
     if (isWarehouseCarrier(v.ops && v.ops.carrier)) {
@@ -1905,6 +2067,16 @@ Average: ${avg == null ? '—' : avg + ' days'}">
     });
     $('tabFleet').addEventListener('click', () => setViewTab('fleet'));
     $('tabLiveSheet').addEventListener('click', () => setViewTab('live'));
+    if ($('tabPrints')) $('tabPrints').addEventListener('click', () => setViewTab('prints'));
+    if ($('btnPrintedMemos')) {
+      $('btnPrintedMemos').addEventListener('click', () => setViewTab('prints'));
+    }
+    if ($('printedMemoSearch')) {
+      $('printedMemoSearch').addEventListener('input', () => {
+        printedMemoQuery = $('printedMemoSearch').value;
+        renderPrintedMemos();
+      });
+    }
     $('liveSheetSearch').addEventListener('input', filterLiveSheet);
     document.addEventListener('click', (e) => {
       const btn = e.target.closest('.multi-filter-btn');

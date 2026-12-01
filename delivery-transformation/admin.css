@@ -977,9 +977,7 @@ body.vsnd-screen #tab-vins {
 }
 
 .vsnd-top-row {
-  display: grid;
-  grid-template-columns: 0.85fr 0.85fr 1.35fr 1.35fr 1.35fr;
-  gap: 8px;
+  display: block;
   min-height: 0;
 }
 .vsnd-bottom-row {
@@ -1700,79 +1698,8 @@ body.vsnd-screen .vsnd-total-btn {
 .sla-warn { color: #ca8a04; font-weight: 700; }
 .sla-bad { color: #eb0a1e; font-weight: 700; }
 
-/* Schedule alerts from VSND calendar */
-.vsnd-alerts {
-  margin-top: 10px;
-  border-top: 1px solid var(--line);
-  padding-top: 10px;
-}
-.vsnd-alerts-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 8px;
-}
-.vsnd-alerts-head h3 {
-  margin: 0;
-  font-size: 0.92rem;
-  color: var(--navy);
-}
-#vsnd-fleet .vsnd-panel-body { overflow: auto; }
-#vsnd-fleet .vsnd-alert-list { max-height: 260px; }
-#vsnd-fleet .vsnd-alert-row { min-width: 520px; }
 .board-city-track { display: flex; overflow: hidden; }
 .board-city-track i { display: block; height: 100%; }
-.vsnd-alert-list {
-  display: grid;
-  gap: 6px;
-  max-height: 180px;
-  overflow: auto;
-}
-.vsnd-alert-row {
-  display: grid;
-  grid-template-columns: 140px 120px 1fr 110px 56px 90px;
-  gap: 8px;
-  align-items: center;
-  width: 100%;
-  text-align: left;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 7px 10px;
-  background: #fff;
-  cursor: pointer;
-  font: inherit;
-  font-size: 0.78rem;
-}
-.vsnd-alert-row:hover { border-color: #94a3b8; }
-.vsnd-alert-row.tone-crit {
-  background: #fff5f5;
-  border-color: #fecaca;
-}
-.vsnd-alert-row.tone-warn {
-  background: #fffbeb;
-  border-color: #fde68a;
-}
-.vsnd-alert-row.tone-info {
-  background: #f8fafc;
-}
-.vsnd-alert-badge {
-  font-size: 0.68rem;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-  color: #991b1b;
-}
-.tone-warn .vsnd-alert-badge { color: #a16207; }
-.tone-info .vsnd-alert-badge { color: #475569; }
-.vsnd-alert-vin { font-family: ui-monospace, monospace; }
-.vsnd-alert-model, .vsnd-alert-status, .vsnd-alert-pro { color: var(--muted); }
-.vsnd-alert-age { font-weight: 800; color: var(--navy); }
-@media (max-width: 900px) {
-  .vsnd-alert-row {
-    grid-template-columns: 1fr 1fr;
-  }
-}
 
 /* Stock In/Out compact horizontal bars */
 .vsnd-inv-compact {
