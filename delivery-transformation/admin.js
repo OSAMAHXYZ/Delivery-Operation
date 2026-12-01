@@ -76,6 +76,8 @@
   let pdfQuery = '';
   let liveRows = null;
   let liveAt = 0;
+  let liveRev = '';
+  let dashRev = '';
   const LIVE_TTL = 60000;
   const MONTH_KEY = 'dtx-lx-month';
   try {
@@ -2622,17 +2624,27 @@
       }
       if (!empMonth) empMonth = currentYm();
       const monthQs = empMonth ? `?month=${encodeURIComponent(empMonth)}` : '';
+      const liveQs = `${monthQs}${liveRev ? `${monthQs ? '&' : '?'}rev=${encodeURIComponent(liveRev)}` : ''}`;
       const [dashData, perfData, slaData, backupData, invData] = await Promise.all([
-        api('/admin/dashboard'),
+        api(dashRev ? `/admin/dashboard?rev=${encodeURIComponent(dashRev)}` : '/admin/dashboard'),
         api(`/team-performance${monthQs}`).catch(() => null),
         api(`/schedule/dashboard${monthQs}`).catch(() => null),
         api('/backup').catch(() => null),
         api('/inventory').catch(() => null),
         (!liveRows || Date.now() - liveAt > LIVE_TTL)
-          ? api(`/live-sheet${monthQs}`).then((d) => { liveAt = Date.now(); return d; }).catch(() => null)
+          ? api(`/live-sheet${liveQs}`).then((d) => { liveAt = Date.now(); return d; }).catch(() => null)
           : Promise.resolve(null),
-      ]).then((res) => { if (res[5] && res[5].rows) liveRows = res[5].rows; return res; });
-      dash = dashData;
+      ]).then((res) => {
+        const live = res[5];
+        if (live && live.rows) {
+          liveRows = live.rows;
+          if (live.rev) liveRev = live.rev;
+        } else if (live && live.rev) liveRev = live.rev;
+        return res;
+      });
+      const dashUnchanged = !!(dashData && dashData.unchanged);
+      if (!dashUnchanged) dash = dashData;
+      if (dashData && dashData.rev) dashRev = dashData.rev;
       if (perfData) {
         perf = perfData;
         empMonth = perfData.month || empMonth;
@@ -2644,6 +2656,12 @@
       if (backupData) backup = backupData;
       inventoryDash = invData;
       syncMonthInputs();
+      if (dashUnchanged) {
+        renderBackup();
+        if (perfData) renderEmployees();
+        if (slaData) renderSchedule();
+        return;
+      }
       renderKpis();
       renderBackup();
       renderAttendance();
@@ -3184,7 +3202,7 @@
   dashTimer = setInterval(() => {
     if (document.hidden) return;
     loadDash({ silent: true }).catch(() => {});
-  }, 2000);
+  }, 8000);
 
   // ——— VIN tools (existing admin sheet) ———
   (async function vinTools() {

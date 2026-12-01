@@ -12,6 +12,8 @@
     liveFilters: { q: '', employee: [], status: [], month: '', carrier: [] },
     myFilters: { q: '', status: [] },
     liveFingerprint: '',
+    liveRev: '',
+    liveRevFilter: '',
     liveTimer: null,
     liveInFlight: false,
     guestTick: null,
@@ -823,7 +825,7 @@
 
   function startLivePoll() {
     stopLivePoll();
-    const ms = (state.view === 'live' || state.view === 'appointment') ? 1200 : 2000;
+    const ms = (state.view === 'live' || state.view === 'appointment') ? 4000 : 8000;
     state.liveTimer = setInterval(() => {
       if (document.hidden || state.liveInFlight) return;
       refreshViewSilent().catch(() => {});
@@ -887,13 +889,15 @@
     return s ? [s] : [];
   }
 
-  async function fetchLive(params) {
+  async function fetchLive(params, rev) {
     const qs = new URLSearchParams();
     Object.entries(params || {}).forEach(([k, v]) => {
       const joined = Array.isArray(v) ? v.filter(Boolean).join(',') : v;
       if (joined) qs.set(k, joined);
     });
+    if (rev) qs.set('rev', rev);
     const data = await api(`/live-sheet${qs.toString() ? `?${qs}` : ''}`);
+    if (data && data.unchanged) return data;
     renderImports(data.imports);
     applyPendingToRows(data.rows || []);
     (data.rows || []).forEach((r) => { state.rowIndex[r.id || r.vin] = r; });
@@ -1383,7 +1387,10 @@
     if (monthInp && monthInp.value !== month) monthInp.value = month;
     $('#dash-month-hint').textContent = month ? `Showing ${month}` : 'Showing all months';
 
-    const data = await fetchLive({ month });
+    const data = await fetchLive({ month }, state.liveRevFilter === `dash:${month}` ? state.liveRev : '');
+    if (data && data.unchanged) return;
+    state.liveRev = data.rev || '';
+    state.liveRevFilter = `dash:${month}`;
     const w = myWorkload(data.rows || []);
     const targetsById = {};
     let totalTarget = 0;
@@ -1496,14 +1503,27 @@
     if (silent && state.liveInFlight) return;
     state.liveInFlight = true;
     const f = state.liveFilters;
+    const filterKey = JSON.stringify(f);
+    const rev = state.liveRevFilter === filterKey ? state.liveRev : '';
     let data;
     try {
-      data = await fetchLive(f);
+      data = await fetchLive(f, rev);
     } catch (err) {
       state.liveInFlight = false;
       throw err;
     }
     state.liveInFlight = false;
+    if (data && data.unchanged) {
+      const meta = $('#live-meta-text');
+      if (meta) {
+        const monthNote = f.month ? ` · ${f.month}` : ' · all months';
+        const count = (meta.textContent.match(/^(\d+)/) || [])[1] || '';
+        meta.textContent = `${count ? `${count} VINs` : 'Live'}${monthNote} · live · last sync ${new Date().toLocaleTimeString()}${grid.cfNote || ''}`;
+      }
+      return;
+    }
+    state.liveRev = data.rev || '';
+    state.liveRevFilter = filterKey;
     const rows = data.rows || [];
     const fingerprint = liveFingerprint(rows);
     const changed = fingerprint !== state.liveFingerprint;
@@ -2363,12 +2383,17 @@
     });
     grid = sheetGrids.my;
     const own = state.view === 'mine' || !isManager();
-    const data = await fetchLive({
+    const myParams = {
       q: state.myFilters.q,
       status: state.myFilters.status,
       month: state.liveFilters.month || '',
       employee: own ? state.user.name : '',
-    });
+    };
+    const myKey = `my:${JSON.stringify(myParams)}`;
+    const data = await fetchLive(myParams, state.liveRevFilter === myKey ? state.liveRev : '');
+    if (data && data.unchanged) return;
+    state.liveRev = data.rev || '';
+    state.liveRevFilter = myKey;
     const table = $('#my-table');
     const active = document.activeElement;
     if (silent && table && active && table.contains(active) && active.classList

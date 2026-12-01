@@ -18,8 +18,9 @@
   let collapsedCarriers = new Set();
   let viewTab = 'fleet';
   let sheetRows = [];
-  let fleetFp = '';
   let sheetFp = '';
+  let sheetRev = '';
+  let fleetFp = '';
   let wsBusy = false;
   let sheetBusy = false;
   let poll = null;
@@ -410,7 +411,8 @@
     sheetBusy = true;
     let data;
     try {
-      data = await api('/live-sheet?view=sheet');
+      const revQs = sheetRev ? `&rev=${encodeURIComponent(sheetRev)}` : '';
+      data = await api(`/live-sheet?view=sheet${revQs}`);
     } finally {
       sheetBusy = false;
       if (sheetAgain) {
@@ -420,6 +422,12 @@
         }, 0);
       }
     }
+    if (data && data.unchanged) {
+      const hint = $('liveSheetHint');
+      if (hint) hint.textContent = `${sheetRows.length} شاسيه · ${pushOn ? 'تحديث فوري مع employee.html' : 'يتحدّث تلقائياً'} · آخر تحديث ${syncTime(new Date().toISOString())}`;
+      return;
+    }
+    sheetRev = data.rev || '';
     sheetRows = data.rows || [];
     $('livePill').classList.remove('off');
     if ($('tabLiveCount')) $('tabLiveCount').textContent = String(sheetRows.length);

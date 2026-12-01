@@ -24,7 +24,7 @@ function emptyStore() {
 
   const BACKUP_MS = 10 * 60 * 1000;
 const BACKUP_SCAN_MS = 60 * 1000;
-const AUTO_BACKUP_MS = 800;
+const AUTO_BACKUP_MS = 20000;
 
 function createStore(filePath) {
   let data = emptyStore();
@@ -32,6 +32,41 @@ function createStore(filePath) {
   const changeListeners = new Set();
   let backupTimer = null;
   let autoBackupTimer = null;
+  /** norm VIN → store keys. Lookups stay fast when the sheet is large. */
+  let vinIndex = new Map();
+
+  function normKey(v) {
+    return String(v || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  }
+
+  function indexVehicle(storeKey, vehicle) {
+    [storeKey, vehicle && vehicle.vin, vehicle && vehicle.storeKey].forEach((part) => {
+      const n = normKey(part);
+      if (!n) return;
+      let set = vinIndex.get(n);
+      if (!set) {
+        set = new Set();
+        vinIndex.set(n, set);
+      }
+      set.add(storeKey);
+    });
+  }
+
+  function unindexVehicle(storeKey) {
+    const vehicle = data.vehicles[storeKey];
+    [storeKey, vehicle && vehicle.vin, vehicle && vehicle.storeKey].forEach((part) => {
+      const n = normKey(part);
+      const set = n && vinIndex.get(n);
+      if (!set) return;
+      set.delete(storeKey);
+      if (!set.size) vinIndex.delete(n);
+    });
+  }
+
+  function rebuildVinIndex() {
+    vinIndex = new Map();
+    Object.keys(data.vehicles || {}).forEach((key) => indexVehicle(key, data.vehicles[key]));
+  }
 
   function backupPath() {
     return path.join(path.dirname(filePath), 'delivery-transformation-backup-last.json');
@@ -43,6 +78,7 @@ function createStore(filePath) {
         data = emptyStore();
         seedDemoIfEmpty();
         save();
+        rebuildVinIndex();
         return;
       }
       const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
@@ -59,10 +95,12 @@ function createStore(filePath) {
         seedDemoIfEmpty();
         save();
       }
+      rebuildVinIndex();
     } catch (err) {
       console.error('[delivery-transformation] load failed:', err.message);
       data = emptyStore();
       seedDemoIfEmpty();
+      rebuildVinIndex();
     }
   }
 
@@ -72,7 +110,7 @@ function createStore(filePath) {
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       data.meta.updatedAt = new Date().toISOString();
       const tmp = `${filePath}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+      fs.writeFileSync(tmp, JSON.stringify(data));
       fs.renameSync(tmp, filePath);
     } catch (err) {
       console.error('[delivery-transformation] save failed:', err.message);
@@ -225,24 +263,30 @@ function createStore(filePath) {
   }
 
   function vehicleKey(vin) {
-    const key = String(vin || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (!key) return '';
-    if (data.vehicles[key]) return key;
-    return Object.keys(data.vehicles).find((k) => String(k).toUpperCase().replace(/[^A-Z0-9]/g, '') === key) || '';
+    const raw = String(vin || '').trim();
+    if (raw && data.vehicles[raw]) return raw;
+    const set = vinIndex.get(normKey(raw));
+    if (!set) return '';
+    for (const key of set) {
+      if (data.vehicles[key]) return key;
+    }
+    return '';
   }
 
   function getVehicle(vin) {
-    const raw = String(vin || '').trim();
-    if (raw && data.vehicles[raw]) return data.vehicles[raw];
     const key = vehicleKey(vin);
     return key ? data.vehicles[key] : null;
   }
 
   function upsertVehicle(vinKey, vehicle) {
+    if (data.vehicles[vinKey]) unindexVehicle(vinKey);
     data.vehicles[vinKey] = vehicle;
+    indexVehicle(vinKey, vehicle);
   }
 
   function deleteVehicle(vinKey) {
+    if (!data.vehicles[vinKey]) return;
+    unindexVehicle(vinKey);
     delete data.vehicles[vinKey];
   }
 
@@ -295,7 +339,7 @@ function createStore(filePath) {
       meta: data.meta,
     };
     const tmp = `${backupPath()}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2));
+    fs.writeFileSync(tmp, JSON.stringify(payload));
     fs.renameSync(tmp, backupPath());
     return backupStatus();
   }
@@ -360,6 +404,7 @@ function createStore(filePath) {
       }
       fillEmpty(existing, rec);
     });
+    rebuildVinIndex();
     return Object.keys(data.vehicles || {}).length;
   }
 

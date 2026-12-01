@@ -1008,7 +1008,22 @@ function createDeliveryTransformationRouter(opts = {}) {
   });
 
   /** Live Sheet — every role can list; edit only admin/employee via PATCH */
+  function dataRev() {
+    const meta = store.data.meta || {};
+    const vehicles = store.data.vehicles || {};
+    const prints = Array.isArray(store.data.prints) ? store.data.prints.length : 0;
+    return `${meta.updatedAt || ''}:${Object.keys(vehicles).length}:${prints}`;
+  }
+
   router.get('/live-sheet', auth, (req, res) => {
+    const clientRev = String((req.query && req.query.rev) || '');
+    if (clientRev && clientRev === dataRev()) {
+      return res.json({
+        unchanged: true,
+        rev: clientRev,
+        at: (store.data.meta && store.data.meta.updatedAt) || new Date().toISOString(),
+      });
+    }
     monthClose.rollSheetMonths(store);
     const q = String((req.query && req.query.q) || '').trim().toLowerCase();
     const isCoordinator = req.dtUser.role === 'coordinator';
@@ -1075,6 +1090,7 @@ function createDeliveryTransformationRouter(opts = {}) {
     });
     res.json({
       at: new Date().toISOString(),
+      rev: dataRev(),
       total: list.length,
       byStatus: isCoordinator ? {} : byStatus,
       byEmployee: isCoordinator ? {} : byEmployee,
@@ -2248,7 +2264,15 @@ function createDeliveryTransformationRouter(opts = {}) {
     }
   });
 
-  router.get('/admin/dashboard', auth, requireRole('admin'), (_req, res) => {
+  router.get('/admin/dashboard', auth, requireRole('admin'), (req, res) => {
+    const clientRev = String((req.query && req.query.rev) || '');
+    if (clientRev && clientRev === dataRev()) {
+      return res.json({
+        unchanged: true,
+        rev: clientRev,
+        at: (store.data.meta && store.data.meta.updatedAt) || new Date().toISOString(),
+      });
+    }
     const attendance = attendanceRows();
     const vehicles = store.allVehicles();
     const printed = vehicles.filter((v) => (
@@ -2505,6 +2529,7 @@ function createDeliveryTransformationRouter(opts = {}) {
 
     return res.json({
       at: new Date().toISOString(),
+      rev: dataRev(),
       present: companies.reduce((n, c) => n + c.present, 0),
       free: companies.reduce((n, c) => n + c.present, 0),
       left: companies.reduce((n, c) => n + c.left, 0),
