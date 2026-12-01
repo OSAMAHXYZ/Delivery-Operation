@@ -2718,6 +2718,36 @@
     }
   }
 
+  async function loadPasswords() {
+    const data = await api('/users/passwords');
+    const sel = $('pw-user');
+    if (!sel) return;
+    const current = sel.value;
+    sel.innerHTML = (data.users || []).map((u) =>
+      `<option value="${esc(u.id)}">${esc(u.name)} · ${esc(u.page || 'Sign in')}${u.custom ? ' · own password' : ''}</option>`).join('');
+    if (current) sel.value = current;
+    const hint = $('pw-hint');
+    if (hint) hint.textContent = 'Saving replaces that sign-in password. The old one stops working.';
+  }
+
+  async function savePassword() {
+    const userId = ($('pw-user') && $('pw-user').value) || '';
+    const next = ($('pw-value') && $('pw-value').value.trim()) || '';
+    const res = await api('/users/password', { method: 'PUT', json: { userId, password: next } });
+    if ($('pw-value')) $('pw-value').value = '';
+    if ($('pw-hint')) $('pw-hint').textContent = `Saved. ${res.name} now signs in on ${res.page || 'that page'} with the new password.`;
+    toast('Password saved');
+    await loadPasswords();
+  }
+
+  if ($('pw-save')) {
+    $('pw-save').addEventListener('click', () => {
+      savePassword().catch((err) => {
+        if ($('pw-hint')) $('pw-hint').textContent = err.message || 'Could not save the password';
+      });
+    });
+  }
+
   function setTab(tab) {
     document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
     document.querySelectorAll('.panel-tab').forEach((p) => p.classList.toggle('active', p.id === `tab-${tab}`));
@@ -2728,6 +2758,7 @@
     if (tab === 'give') loadGive().catch((err) => { if ($('give-hint')) $('give-hint').textContent = err.message; });
     if (tab === 'org') loadOrg().catch((err) => { if ($('org-hint')) $('org-hint').textContent = err.message; });
     if (tab === 'archive') renderPrints();
+    if (tab === 'passwords') loadPasswords().catch((err) => { if ($('pw-hint')) $('pw-hint').textContent = err.message; });
   }
 
   let orgData = { cities: [], companies: [] };

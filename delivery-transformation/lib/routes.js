@@ -725,7 +725,8 @@ function createDeliveryTransformationRouter(opts = {}) {
 
   router.post('/auth/collector', (req, res) => {
     const pass = String((req.body && req.body.password) || '').trim();
-    if (pass !== password) return res.status(401).json({ error: 'Invalid password' });
+    const saved = String(userPasswordMap().collector || '').trim();
+    if (pass !== (saved || password)) return res.status(401).json({ error: 'Invalid password' });
     const collector = { id: 'collector', name: 'Collector', role: 'admin' };
     const token = store.createSession(collector);
     return res.json({
@@ -755,26 +756,51 @@ function createDeliveryTransformationRouter(opts = {}) {
     });
   });
 
+  function canSetPasswords(user) {
+    return !!(user && (user.role === 'admin' || user.userId === 'hanouf'));
+  }
+
+  function passwordPage(user) {
+    if (!user) return '';
+    if (user.id === 'collector') return 'Admin page';
+    if (user.role === 'coordinator') return 'Coordinator page';
+    if (user.canCoordinate) return 'Employee and coordinator pages';
+    return 'Employee page';
+  }
+
   router.get('/users/passwords', auth, (req, res) => {
-    if (req.dtUser.userId !== 'hanouf') return res.status(403).json({ error: 'Forbidden' });
+    if (!canSetPasswords(req.dtUser)) return res.status(403).json({ error: 'Forbidden' });
     const map = userPasswordMap();
-    return res.json({
-      users: USERS
-        .filter((u) => u.role !== 'admin' && u.id !== 'admin')
-        .map((u) => ({ id: u.id, name: u.name, custom: !!String(map[u.id] || '').trim() })),
-    });
+    const users = [
+      { id: 'collector', name: 'Data collector', role: 'admin' },
+      ...USERS.filter((u) => u.role !== 'admin' && u.id !== 'admin'),
+    ].map((u) => ({
+      id: u.id,
+      name: u.name,
+      page: passwordPage(u),
+      custom: !!String(map[u.id] || '').trim(),
+    }));
+    return res.json({ users });
   });
 
   router.put('/users/password', auth, (req, res) => {
-    if (req.dtUser.userId !== 'hanouf') return res.status(403).json({ error: 'Forbidden' });
+    if (!canSetPasswords(req.dtUser)) return res.status(403).json({ error: 'Forbidden' });
     const userId = String((req.body && req.body.userId) || '').trim().toLowerCase();
     const next = String((req.body && req.body.password) || '').trim();
-    const user = USERS.find((u) => u.id === userId && u.role !== 'admin');
+    const user = userId === 'collector'
+      ? { id: 'collector', name: 'Data collector', role: 'admin' }
+      : USERS.find((u) => u.id === userId && u.role !== 'admin');
     if (!user) return res.status(400).json({ error: 'Choose a user' });
     if (next.length < 4) return res.status(400).json({ error: 'Use at least 4 characters' });
     userPasswordMap()[userId] = next;
+    store.pushAudit({
+      user: req.dtUser.name,
+      action: 'set_user_password',
+      oldValue: userId,
+      newValue: passwordPage(user),
+    });
     store.save();
-    return res.json({ ok: true, userId, name: user.name });
+    return res.json({ ok: true, userId, name: user.name, page: passwordPage(user) });
   });
 
   router.post('/auth/logout', auth, (req, res) => {

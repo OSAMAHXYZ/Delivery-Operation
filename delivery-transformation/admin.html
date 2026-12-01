@@ -53,6 +53,7 @@
       <button type="button" class="tab-btn" data-tab="schedule">SLA</button>
       <button type="button" class="tab-btn" data-tab="assign">Auto assign</button>
       <button type="button" class="tab-btn" data-tab="weights">KPI weights</button>
+      <button type="button" class="tab-btn" data-tab="passwords">Passwords</button>
       <p class="lx-nav-label">Other pages</p>
       <a href="coordinator.html">Coordinator</a>
       <a href="employee.html">Employee</a>
@@ -632,6 +633,26 @@
       </div>
       <p class="hint" id="list-hint">Only the collector can add or edit these lists.</p>
     </section>
+
+    <section class="panel-tab" id="tab-passwords">
+      <section class="hero">
+        <h1>Passwords</h1>
+        <p>Set the sign-in password for any page. The collector password opens this admin page. Each other password is the one that person types on the employee page, the coordinator page, or both.</p>
+      </section>
+      <div class="card" style="max-width:560px">
+        <h2>Change a password</h2>
+        <p class="hint" id="pw-hint">Choose who should get a new password.</p>
+        <div class="toolbar" style="margin-top:12px">
+          <label class="month-filter-label">User
+            <select id="pw-user"></select>
+          </label>
+          <label class="month-filter-label">New password
+            <input id="pw-value" type="text" autocomplete="off" placeholder="At least 4 characters" />
+          </label>
+          <button type="button" class="btn-primary" id="pw-save">Save password</button>
+        </div>
+      </div>
+    </section>
   </main>
   </div>
 
@@ -659,6 +680,6 @@
   <script src="shared.js?v=20261003scope2"></script>
   <script src="live.js?v=20261130i"></script>
   <script src="admin-insights.js?v=20261202c"></script>
-  <script src="admin.js?v=20261202c"></script>
+  <script src="admin.js?v=20261202d"></script>
 </body>
 <

@@ -2758,7 +2758,7 @@
     const sel = $('#pw-user');
     const current = sel.value;
     sel.innerHTML = (data.users || []).map((u) =>
-      `<option value="${esc(u.id)}">${esc(u.name)}${u.custom ? ' · own password' : ''}</option>`).join('');
+      `<option value="${esc(u.id)}">${esc(u.name)}${u.page ? ` · ${esc(u.page)}` : ''}${u.custom ? ' · own password' : ''}</option>`).join('');
     if (current) sel.value = current;
     $('#pw-hint').textContent = 'A saved password replaces the shared sign-in password for that user.';
   }
