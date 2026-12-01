@@ -2947,9 +2947,34 @@ function createDeliveryTransformationRouter(opts = {}) {
     return res.json({ ok: true, results });
   });
 
-  /** VINs stay on the Live Sheet. Existing entries are never deleted. */
-  router.post('/remove', auth, requireRole('admin', 'hanouf', 'employee'), (_req, res) => {
-    return res.status(403).json({ error: 'VINs are kept. Existing entries are not deleted.' });
+  /** Remove selected VINs from the Live Sheet for everyone. */
+  router.post('/remove', auth, requireRole('admin', 'hanouf', 'employee'), (req, res) => {
+    const vins = selectedVins(req);
+    if (!vins.length) return res.status(400).json({ error: 'Select at least one VIN' });
+    const pending = store.data.meta && store.data.meta.pendingAssignments;
+    const rawIndex = store.data.meta && store.data.meta.salesRawByVin;
+    const results = vins.map((vin) => {
+      const keys = Object.keys(store.data.vehicles).filter((key) => {
+        const v = store.data.vehicles[key];
+        return normVin(key) === vin || normVin(v && v.vin) === vin || normVin(v && v.storeKey) === vin;
+      });
+      if (!keys.length) return { vin, ok: false, error: 'VIN not found' };
+      keys.forEach((key) => store.deleteVehicle(key));
+      [vin, ...keys].forEach((key) => {
+        if (pending && Object.prototype.hasOwnProperty.call(pending, key)) delete pending[key];
+        if (rawIndex && Object.prototype.hasOwnProperty.call(rawIndex, key)) delete rawIndex[key];
+      });
+      store.pushAudit({
+        vin,
+        user: req.dtUser.name,
+        action: 'remove_vin',
+        oldValue: keys.join(', '),
+        newValue: '',
+      });
+      return { vin, ok: true };
+    });
+    store.save();
+    return res.json({ ok: true, results });
   });
 
   router.delete('/vehicles/:vin', auth, requireRole('admin'), (_req, res) => {
