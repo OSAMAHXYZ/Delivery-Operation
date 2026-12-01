@@ -92,7 +92,12 @@
   }
 
   function ymOfIso(iso) {
-    const m = String(iso || '').match(/^(\d{4}-\d{2})/);
+    const s = String(iso || '').trim();
+    const t = Date.parse(s);
+    if (!Number.isNaN(t) && /T/.test(s)) {
+      return new Date(t + 3 * 60 * 60 * 1000).toISOString().slice(0, 7);
+    }
+    const m = s.match(/^(\d{4}-\d{2})/);
     return m ? m[1] : '';
   }
 
@@ -1326,11 +1331,11 @@
     const carrierRows = [...byVin.values()];
     X.renderStock($('vsnd-last7-body'), ready ? X.computeStock(liveRows, prints, { month }) : null, ctx);
     X.renderCarrierTimes($('ix-carrier-time-body'), ready ? X.computeCarrierTimes(carrierRows, prints, { month }) : null, ctx);
-    X.renderCompanyCity($('ix-company-city-body'), dash ? X.computeCompanyCity(prints, { month }) : null, ctx);
+    X.renderCompanyCity($('ix-company-city-body'), dash ? X.computeCompanyCity(prints, { month }) : null, { ...ctx, onMonth: setDashMonth });
     const meta = $('ix-carrier-time-meta');
     if (meta) meta.textContent = `· ${monthLabel(month) || month} · invoice date ↔ delivery note`;
     const ccMeta = $('ix-company-city-meta');
-    if (ccMeta) ccMeta.textContent = `· ${monthLabel(month) || month}`;
+    if (ccMeta) ccMeta.textContent = `· ${monthLabel(month) || month} · time and who`;
   }
 
   function openInventoryDetail() {

@@ -1438,3 +1438,23 @@ body.lx .arch-ver-card.is-current {
   body.lx .arch-actions { width: 100%; }
   body.lx .arch-actions input[type="search"] { flex: 1 1 160px; }
 }
+
+/* Printed this month: who, then time */
+body.lx .ix-print-who { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+body.lx .ix-who {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid #d7e0ea; background: #fff; border-radius: 999px;
+  padding: 3px 8px; cursor: pointer; font: inherit; font-size: 0.72rem; color: #0f1b2d;
+}
+body.lx .ix-who em { font-style: normal; font-weight: 700; color: #0f6b4c; }
+body.lx .ix-print-log { display: flex; flex-direction: column; gap: 4px; max-height: 132px; overflow: auto; margin-bottom: 8px; }
+body.lx .ix-print-row {
+  display: grid; grid-template-columns: 108px minmax(48px, 72px) minmax(0, 1fr) 22px;
+  gap: 6px; align-items: center; width: 100%; text-align: start;
+  border: 0; background: #f4f7fb; border-radius: 8px; padding: 4px 8px;
+  cursor: pointer; font: inherit; font-size: 0.7rem; color: #0f1b2d;
+}
+body.lx .ix-print-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #516072; }
+body.lx .ix-print-row em { font-style: normal; font-weight: 700; text-align: end; }
+body.lx .ix-print-jump { display: flex; flex-direction: column; gap: 6px; }
+body.lx .ix-wide-host .ix-print-log { max-height: none; }

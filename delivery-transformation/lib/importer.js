@@ -342,6 +342,13 @@ function coordinatorCell(row, names) {
   return hit ? row[hit] : '';
 }
 
+/** Keep the clock on a coordinator print. A date-only cell stays a date. */
+function coordinatorPrintStamp(value) {
+  const s = cellString(value);
+  if (/^\d{4}-\d{2}-\d{2}T/.test(s)) return s;
+  return normalizeDate(value) || s;
+}
+
 /** Coordinator / printed delivery-note sheet inside Hanouf's upload. */
 function parseCoordinatorNotes(buffer) {
   if (!buffer || !buffer.length) return [];
@@ -377,7 +384,7 @@ function parseCoordinatorNotes(buffer) {
         plate: cellString(coordinatorCell(row, ['Plate'])),
         remarks: cellString(coordinatorCell(row, ['Remarks', 'Note'])),
         printedBy: cellString(coordinatorCell(row, ['Printed by'])),
-        printedAt: normalizeDate(coordinatorCell(row, ['At', 'Printed at'])) || cellString(coordinatorCell(row, ['At', 'Printed at'])),
+        printedAt: coordinatorPrintStamp(coordinatorCell(row, ['At', 'Printed at'])),
         printId: cellString(coordinatorCell(row, ['Print id'])),
       });
     });

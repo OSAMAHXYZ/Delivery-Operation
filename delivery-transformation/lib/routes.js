@@ -1746,7 +1746,20 @@ function createDeliveryTransformationRouter(opts = {}) {
       store.upsertVehicle(vehicle.storeKey || vin, vehicle);
       notes += 1;
       const identity = `${vin}|${company}|${invoice}`;
-      if (known.has(identity)) return;
+      if (known.has(identity)) {
+        const fuller = String(row.printedAt || '').trim();
+        if (/T/.test(fuller)) {
+          const print = store.data.prints.find((p) => (p.vins || []).some((item) => (
+            `${normVin(item && item.vin)}|${String(p.company || '').trim()}|${String(p.invoiceNumber || '').trim()}` === identity
+          )));
+          if (print && !/T/.test(String(print.at || ''))) {
+            print.at = fuller;
+            if (!/T/.test(String(vehicle.ops.coordinatorPrintedAt || ''))) vehicle.ops.coordinatorPrintedAt = fuller;
+            store.upsertVehicle(vehicle.storeKey || vin, vehicle);
+          }
+        }
+        return;
+      }
       known.add(identity);
       const groupKey = `${company}|${city}|${invoice}|${row.printedAt || ''}`;
       if (!groups.has(groupKey)) {

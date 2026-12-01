@@ -254,31 +254,83 @@
     };
   }
 
+  /** Print clock is UTC. The sheet month is Riyadh (UTC+3). A date with no clock stays that calendar month. */
+  function printMonth(at) {
+    const s = String(at || '').trim();
+    const t = Date.parse(s);
+    if (!Number.isNaN(t) && /T/.test(s)) return new Date(t + 3 * 60 * 60 * 1000).toISOString().slice(0, 7);
+    if (t != null && !Number.isNaN(t) && typeof at === 'number') return ymOf(at);
+    const m = s.match(/^(\d{4}-\d{2})/);
+    return m ? m[1] : ymOf(parseDate(at));
+  }
+
   // ——— Company × City ———
   function computeCompanyCity(prints, { month = '' } = {}) {
     const cells = new Map();
     const companyTot = new Map();
     const cityTot = new Map();
+    const savedMonths = new Map();
+    const notes = [];
     let total = 0;
     (prints || []).filter(isNote).forEach((p) => {
+      const ym = printMonth(p.at);
+      const vins = (p.vins || []).map((v) => ({
+        vin: vinOf(v),
+        product: v.product || '',
+        customer: v.customer || '',
+        plate: v.plate || '',
+      })).filter((v) => v.vin);
+      const n = vins.length || 1;
+      if (ym) savedMonths.set(ym, (savedMonths.get(ym) || 0) + n);
+      if (month && ym !== month) return;
       const at = parseDate(p.at);
-      if (month && ymOf(at) !== month) return;
       const co = String(p.company || '').trim() || '—';
       const city = String(p.city || '').trim() || '—';
-      (p.vins || []).forEach((v) => {
+      const printedBy = String(p.printedBy || '').trim() || '—';
+      notes.push({
+        at,
+        atRaw: p.at || '',
+        printedBy,
+        company: co,
+        city,
+        invoiceNumber: p.invoiceNumber || '',
+        vins,
+        n: vins.length,
+      });
+      vins.forEach((v) => {
         const key = `${co}\u0000${city}`;
         if (!cells.has(key)) cells.set(key, []);
-        cells.get(key).push({ vin: vinOf(v), product: v.product || '', customer: v.customer || '', at, invoiceNumber: p.invoiceNumber || '', printedBy: p.printedBy || '' });
+        cells.get(key).push({ vin: v.vin, product: v.product, customer: v.customer, at, invoiceNumber: p.invoiceNumber || '', printedBy, city });
         companyTot.set(co, (companyTot.get(co) || 0) + 1);
         cityTot.set(city, (cityTot.get(city) || 0) + 1);
         total += 1;
       });
     });
+    notes.sort((a, b) => (b.at || 0) - (a.at || 0));
+    const peopleMap = new Map();
+    notes.forEach((note) => {
+      const count = note.n || 1;
+      const cur = peopleMap.get(note.printedBy) || { name: note.printedBy, n: 0, last: 0 };
+      cur.n += count;
+      if ((note.at || 0) > cur.last) cur.last = note.at || 0;
+      peopleMap.set(note.printedBy, cur);
+    });
+    const people = [...peopleMap.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, 'ar'));
     const companies = [...companyTot.entries()].sort((a, b) => b[1] - a[1]).map(([name, n]) => ({ name, n }));
     const cities = [...cityTot.entries()].sort((a, b) => b[1] - a[1]).map(([name, n]) => ({ name, n }));
     let maxCell = 1;
     cells.forEach((v) => { maxCell = Math.max(maxCell, v.length); });
-    return { companies, cities, cells, total, maxCell, get: (co, city) => cells.get(`${co}\u0000${city}`) || [] };
+    return {
+      companies,
+      cities,
+      cells,
+      total,
+      maxCell,
+      notes,
+      people,
+      savedMonths: [...savedMonths.entries()].map(([ym, n]) => ({ ym, n })).sort((a, b) => b.n - a.n),
+      get: (co, city) => cells.get(`${co}\u0000${city}`) || [],
+    };
   }
 
   // ——— Render helpers ———
@@ -447,12 +499,28 @@
     if (!host) return;
     const e = ctx.esc || escHtml;
     if (!data) { host.innerHTML = '<p class="chart-empty">Loading prints…</p>'; return; }
-    if (!data.total) { host.innerHTML = '<p class="chart-empty">No delivery notes for this period.</p>'; return; }
+    if (!data.total) {
+      const others = (data.savedMonths || []).filter((m) => m.n);
+      host.innerHTML = others.length
+        ? `<p class="chart-empty">No delivery notes in this month.</p>
+          <div class="ix-print-jump">${others.slice(0, 4).map((m) => `<button type="button" class="btn" data-ix-month="${e(m.ym)}">${e(m.ym)} · ${e(m.n)} printed</button>`).join('')}</div>`
+        : '<p class="chart-empty">No delivery notes for this period.</p>';
+      host.querySelectorAll('[data-ix-month]').forEach((b) => b.addEventListener('click', () => {
+        if (ctx.onMonth) ctx.onMonth(b.dataset.ixMonth);
+      }));
+      return;
+    }
+    const who = (data.people || []).map((p) => `<button type="button" class="ix-who" data-ix-who="${e(p.name)}" title="${e(p.name)} · ${e(p.n)} VIN(s) · last ${e(fmtWhen(p.last))}"><b>${e(p.name)}</b><em>${e(p.n)}</em></button>`).join('');
+    const log = (data.notes || []).slice(0, isWide(host) ? 80 : 12).map((n, i) => `<button type="button" class="ix-print-row" data-ix-note="${i}">
+      <time>${e(fmtWhen(n.at))}</time><b>${e(n.printedBy)}</b><span>${e(n.company)} · ${e(n.city)}</span><em>${e(n.n || n.vins.length)}</em>
+    </button>`).join('');
     const cities = data.cities.slice(0, isWide(host) ? 30 : (ctx.maxCities || 5));
     const rest = data.cities.slice(cities.length);
     const restOf = (co) => rest.reduce((s, c) => s + data.get(co, c.name).length, 0);
     const maxCo = Math.max(1, ...data.companies.map((c) => c.n));
     host.innerHTML = `
+      <div class="ix-print-who">${who}</div>
+      <div class="ix-print-log">${log}</div>
       <div class="ix-heat-wrap">
         <table class="ix-heat">
           <thead><tr><th class="ix-heat-corner">Company ↓ · City →</th>${cities.map((c) => `<th title="${e(c.name)}"><span>${e(c.name)}</span></th>`).join('')}${rest.length ? `<th title="${e(rest.map((c) => c.name).join(', '))}"><span>+${rest.length} more</span></th>` : ''}<th class="ix-heat-tot">Total</th></tr></thead>
@@ -466,6 +534,40 @@
         </table>
       </div>`;
     host.querySelectorAll('[data-cc-co]').forEach((b) => b.addEventListener('click', () => openCompanyCityDetail(data, b.dataset.ccCo, b.dataset.ccCity || '', ctx)));
+    host.querySelectorAll('[data-ix-who]').forEach((b) => b.addEventListener('click', () => openPrintedBy(data, b.dataset.ixWho, ctx)));
+    host.querySelectorAll('[data-ix-note]').forEach((b) => b.addEventListener('click', () => openPrintedNote(data, Number(b.dataset.ixNote), ctx)));
+  }
+
+  function openPrintedBy(data, name, ctx) {
+    if (!ctx.openDrawer) return;
+    const e = ctx.esc || escHtml;
+    const notes = (data.notes || []).filter((n) => n.printedBy === name);
+    const vins = notes.flatMap((n) => n.vins.map((v) => ({ ...v, city: n.city, at: n.at, invoiceNumber: n.invoiceNumber, printedBy: n.printedBy, company: n.company })));
+    ctx.openDrawer(`${head(e, e(name), `${vins.length} VIN(s) · ${notes.length} delivery note${notes.length === 1 ? '' : 's'} · printed this month`)}
+      ${vinTable(e, [
+        { h: 'Time', f: (x) => e(fmtWhen(x.at)) },
+        { h: 'Company', f: (x) => e(x.company || '—') },
+        { h: 'City', f: (x) => e(x.city || '—') },
+        { h: 'VIN', f: (x) => vinBtn(e, x.vin) },
+        { h: 'Model', f: (x) => e(x.product || '—') },
+        { h: 'Note #', f: (x) => e(x.invoiceNumber || '—') },
+      ], vins, 'No prints')}`, { wide: true });
+    wireVins(document.getElementById('detail-drawer') || document, ctx);
+  }
+
+  function openPrintedNote(data, index, ctx) {
+    if (!ctx.openDrawer) return;
+    const e = ctx.esc || escHtml;
+    const note = (data.notes || [])[index];
+    if (!note) return;
+    ctx.openDrawer(`${head(e, `${e(note.printedBy)} · ${e(fmtWhen(note.at))}`, `${e(note.company)} · ${e(note.city)} · ${note.n || note.vins.length} VIN(s)`)}
+      ${vinTable(e, [
+        { h: 'VIN', f: (x) => vinBtn(e, x.vin) },
+        { h: 'Model', f: (x) => e(x.product || '—') },
+        { h: 'Customer', f: (x) => e(x.customer || '—') },
+        { h: 'Plate', f: (x) => e(x.plate || '—') },
+      ], note.vins, 'No VINs')}`, { wide: true });
+    wireVins(document.getElementById('detail-drawer') || document, ctx);
   }
 
   function openCompanyCityDetail(data, company, city, ctx) {
