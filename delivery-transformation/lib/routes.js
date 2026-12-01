@@ -157,6 +157,28 @@ function todayKey() {
   return new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
+/** Coordinator print clock in Saudi time, e.g. "2026-12-02T01:28:00+03:00". A date with no clock stays a date. */
+function saudiStamp(value) {
+  const shift = 3 * 60 * 60 * 1000;
+  if (value instanceof Date) return `${new Date(value.getTime() + shift).toISOString().slice(0, 19)}+03:00`;
+  const s = String(value || '').trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  if (/T\d{2}:\d{2}/.test(s) && /\+03:?00$/.test(s)) return `${s.slice(0, 19)}+03:00`;
+  const t = Date.parse(s);
+  if (Number.isNaN(t)) return s;
+  return `${new Date(t + shift).toISOString().slice(0, 19)}+03:00`;
+}
+
+function saudiDay(value) {
+  const s = String(value || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  if (/T/.test(s) && /\+03:?00$/.test(s)) return s.slice(0, 10);
+  const t = Date.parse(s);
+  if (Number.isNaN(t)) return '';
+  return new Date(t + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
 function inMonth(v, month) {
   const sheet = String((v && v.ops && v.ops.sheetMonth) || '').slice(0, 7);
   if (/^\d{4}-\d{2}$/.test(sheet)) return sheet === month;
@@ -608,7 +630,7 @@ function createDeliveryTransformationRouter(opts = {}) {
       if (!r) return;
       const n = Array.isArray(p.vins) ? p.vins.length : 0;
       r.total += n;
-      const riyadhDay = new Date((Date.parse(p.at) || 0) + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      const riyadhDay = saudiDay(p.at);
       if (riyadhDay === today) r.today += n;
     });
     attendanceRows().forEach((entry) => {
@@ -803,6 +825,7 @@ function createDeliveryTransformationRouter(opts = {}) {
       : [req.body && req.body.vin];
     const kind = String((req.body && req.body.kind) || 'memo').trim() || 'memo';
     const now = new Date().toISOString();
+    const printedAtSaudi = saudiStamp(new Date());
     const printCompany = String((req.body && req.body.company) || '').trim();
     const printCity = String((req.body && req.body.city) || '').trim();
     const attendanceId = String((req.body && req.body.attendanceId) || '').trim();
@@ -825,7 +848,7 @@ function createDeliveryTransformationRouter(opts = {}) {
       if (!v.ops) v.ops = emptyOps();
       if (kind !== 'warehouse') applyCoordinatorCarrier(v, printCompany, req.dtUser.name, now);
       if (!prev) {
-        v.ops.coordinatorPrintedAt = now;
+        v.ops.coordinatorPrintedAt = printedAtSaudi;
         markDeliveryNote(store, v.vin);
         v.ops.coordinatorPrintedBy = req.dtUser.name;
       }
@@ -876,7 +899,7 @@ function createDeliveryTransformationRouter(opts = {}) {
       const newId = `prn_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
       const rec = {
         id: newId,
-        at: now,
+        at: printedAtSaudi,
         kind,
         label,
         company: kind === 'warehouse' ? '' : printCompany,
@@ -1732,7 +1755,7 @@ function createDeliveryTransformationRouter(opts = {}) {
       const city = String(row.city || '').trim();
       const invoice = String(row.invoice || '').trim();
       if (!String(vehicle.ops.coordinatorPrintedAt || '').trim()) {
-        vehicle.ops.coordinatorPrintedAt = row.printedAt || now;
+        vehicle.ops.coordinatorPrintedAt = saudiStamp(row.printedAt) || saudiStamp(new Date());
       }
       if (!vehicle.ops.coordinatorPrintedBy && row.printedBy) vehicle.ops.coordinatorPrintedBy = row.printedBy;
       if (!vehicle.ops.coordinatorPrintKind) vehicle.ops.coordinatorPrintKind = 'memo';
@@ -1753,8 +1776,8 @@ function createDeliveryTransformationRouter(opts = {}) {
             `${normVin(item && item.vin)}|${String(p.company || '').trim()}|${String(p.invoiceNumber || '').trim()}` === identity
           )));
           if (print && !/T/.test(String(print.at || ''))) {
-            print.at = fuller;
-            if (!/T/.test(String(vehicle.ops.coordinatorPrintedAt || ''))) vehicle.ops.coordinatorPrintedAt = fuller;
+            print.at = saudiStamp(fuller);
+            if (!/T/.test(String(vehicle.ops.coordinatorPrintedAt || ''))) vehicle.ops.coordinatorPrintedAt = saudiStamp(fuller);
             store.upsertVehicle(vehicle.storeKey || vin, vehicle);
           }
         }
@@ -1767,7 +1790,7 @@ function createDeliveryTransformationRouter(opts = {}) {
           company,
           city,
           invoice,
-          printedAt: row.printedAt || now,
+          printedAt: saudiStamp(row.printedAt) || saudiStamp(new Date()),
           printedBy: row.printedBy || userName,
           vins: [],
         });
@@ -2633,7 +2656,7 @@ function createDeliveryTransformationRouter(opts = {}) {
     let list = store.data.prints || [];
     const month = String((req.query && req.query.month) || '').slice(0, 7);
     if (/^\d{4}-\d{2}$/.test(month)) {
-      list = list.filter((p) => String(p.at || '').slice(0, 7) === month || String(p.editedAt || '').slice(0, 7) === month);
+      list = list.filter((p) => exportExcel.saudiMonth(p.at) === month || exportExcel.saudiMonth(p.editedAt) === month);
     }
     const mine = String((req.query && req.query.mine) || '') === '1';
     if (mine) {
@@ -3788,7 +3811,7 @@ function createDeliveryTransformationRouter(opts = {}) {
       || String((a.raw && (a.raw.proformaDate || a.raw.date)) || '').localeCompare(String((b.raw && (b.raw.proformaDate || b.raw.date)) || ''))
       || String(a.vin).localeCompare(String(b.vin)));
     const prints = /^\d{4}-\d{2}$/.test(month)
-      ? (store.data.prints || []).filter((p) => String(p.at || '').slice(0, 7) === month)
+      ? (store.data.prints || []).filter((p) => exportExcel.saudiMonth(p.at) === month)
       : (store.data.prints || []);
     const pendingAll = (store.data.meta && store.data.meta.pendingAssignments) || {};
     const pending = /^\d{4}-\d{2}$/.test(month)

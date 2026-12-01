@@ -170,9 +170,22 @@
   if ($('lx-nav-show')) $('lx-nav-show').addEventListener('click', toggleNav);
 
   function fmtWhen(iso) {
-    if (!iso) return '—';
-    const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString();
+    const s = String(iso || '').trim();
+    if (!s) return '—';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+      const [y, m, d] = s.split('-');
+      return `${d}/${m}/${y}`;
+    }
+    const d = new Date(s);
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleString('en-GB', {
+      timeZone: 'Asia/Riyadh',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
   }
 
   function fmtDur(ms) {

@@ -3,7 +3,27 @@
 const XLSX = require('xlsx');
 
 function stamp() {
-  return new Date().toISOString().slice(0, 10);
+  return new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+/** Coordinator print clock, shown as Saudi time. A date with no clock stays a date, so it does not become 03:00. */
+function formatSaudi(value) {
+  const s = String(value || '').trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  if (/T\d{2}:\d{2}/.test(s) && /\+03:?00$/.test(s)) return s.slice(0, 16).replace('T', ' ');
+  const t = Date.parse(s);
+  if (Number.isNaN(t)) return s;
+  return new Date(t + 3 * 60 * 60 * 1000).toISOString().slice(0, 16).replace('T', ' ');
+}
+
+function saudiMonth(value) {
+  const s = String(value || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s.slice(0, 7);
+  if (/T/.test(s) && /\+03:?00$/.test(s)) return s.slice(0, 7);
+  const t = Date.parse(s);
+  if (Number.isNaN(t)) return '';
+  return new Date(t + 3 * 60 * 60 * 1000).toISOString().slice(0, 7);
 }
 
 function sheetName(name) {
@@ -96,7 +116,7 @@ function coordinatorDetailRows(prints) {
         Invoice: p.invoiceNumber || '',
         Label: p.label || '',
         'Printed by': p.printedBy || '',
-        At: p.at || '',
+        At: formatSaudi(p.at),
         Note: p.note || p.notes || '',
       });
     });
@@ -128,12 +148,126 @@ function printedVinRows(prints) {
         Plate: (x && (x.plate || x.plateNo)) || car.plate || '',
         Remarks: (x && x.remarks) || car.remarks || '',
         'Printed by': p.printedBy || '',
-        At: p.at || '',
+        At: formatSaudi(p.at),
         Note: p.note || p.notes || '',
       });
     });
   });
   return rows;
+}
+
+function noteVins(p) {
+  return (Array.isArray(p.vins) ? p.vins : []).map((x) => String((x && x.vin) || x || '').trim()).filter(Boolean);
+}
+
+function chartPrintedByWho(prints) {
+  const map = new Map();
+  (prints || []).forEach((p) => {
+    if (!p || p.kind === 'warehouse') return;
+    const who = String(p.printedBy || '').trim() || '—';
+    const cur = map.get(who) || { who, notes: 0, vins: 0, last: '' };
+    cur.notes += 1;
+    cur.vins += noteVins(p).length;
+    const at = formatSaudi(p.at);
+    if (at > cur.last) cur.last = at;
+    map.set(who, cur);
+  });
+  return [...map.values()].sort((a, b) => b.vins - a.vins).map((r) => ({
+    'Printed by': r.who,
+    Notes: r.notes,
+    VINs: r.vins,
+    'Last print': r.last,
+  }));
+}
+
+function chartPrintedByTime(prints) {
+  return (prints || []).filter((p) => p && p.kind !== 'warehouse').map((p) => ({
+    Time: formatSaudi(p.at),
+    'Printed by': p.printedBy || '',
+    Company: p.company || '',
+    City: p.city || '',
+    Invoice: p.invoiceNumber || '',
+    VINs: noteVins(p).length,
+    VIN: noteVins(p).join(', '),
+  })).sort((a, b) => String(b.Time).localeCompare(String(a.Time)));
+}
+
+function chartCompanyCity(prints) {
+  const map = new Map();
+  (prints || []).forEach((p) => {
+    if (!p || p.kind === 'warehouse') return;
+    const company = String(p.company || '').trim() || '—';
+    const city = String(p.city || '').trim() || '—';
+    const key = `${company}\u0000${city}`;
+    const cur = map.get(key) || { company, city, vins: 0 };
+    cur.vins += noteVins(p).length || 1;
+    map.set(key, cur);
+  });
+  return [...map.values()].sort((a, b) => b.vins - a.vins).map((r) => ({
+    Company: r.company,
+    City: r.city,
+    VINs: r.vins,
+  }));
+}
+
+function chartStock(vehicles, prints) {
+  const noteByVin = new Map();
+  (prints || []).forEach((p) => {
+    if (!p || p.kind === 'warehouse') return;
+    noteVins(p).forEach((vin) => {
+      const key = vin.toUpperCase();
+      if (!noteByVin.has(key)) noteByVin.set(key, p);
+    });
+  });
+  return (vehicles || []).filter((v) => {
+    const raw = v.raw || {};
+    return [raw.vehicleLocation, raw.gtLocation].some((x) => String(x || '').includes('7022'));
+  }).map((v) => {
+    const note = noteByVin.get(String(v.vin || '').toUpperCase());
+    const inv = (v.raw && v.raw.invoiceDate) || '';
+    const outBy = note ? 'Delivery note' : (inv ? 'Invoice' : '');
+    return {
+      VIN: v.vin || '',
+      Product: (v.raw && v.raw.product) || '',
+      'Vehicle Location': (v.raw && v.raw.vehicleLocation) || '',
+      'GT Location': (v.raw && v.raw.gtLocation) || '',
+      Stock: outBy ? 'Out' : 'In',
+      'Out by': outBy,
+      'Proforma Date': (v.raw && v.raw.proformaDate) || '',
+      'Invoice Date': inv,
+      'Printed at': note ? formatSaudi(note.at) : '',
+      'Printed by': note ? (note.printedBy || '') : '',
+      Company: note ? (note.company || '') : ((v.ops && v.ops.carrier) || ''),
+    };
+  });
+}
+
+function chartDeliveryTime(vehicles, prints) {
+  const byVin = new Map();
+  (vehicles || []).forEach((v) => byVin.set(String(v.vin || '').toUpperCase(), v));
+  const rows = [];
+  (prints || []).forEach((p) => {
+    if (!p || p.kind === 'warehouse') return;
+    noteVins(p).forEach((vin) => {
+      const v = byVin.get(vin.toUpperCase());
+      const inv = (v && v.raw && v.raw.invoiceDate) || '';
+      const noteMs = Date.parse(p.at);
+      const invMs = inv ? Date.parse(String(inv).slice(0, 10)) : NaN;
+      const days = (!Number.isNaN(noteMs) && !Number.isNaN(invMs))
+        ? Math.round((Math.abs(noteMs - invMs) / 86400000) * 10) / 10
+        : '';
+      rows.push({
+        VIN: vin,
+        Company: p.company || (v && v.ops && v.ops.carrier) || '',
+        City: p.city || '',
+        'Printed by': p.printedBy || '',
+        'Printed at': formatSaudi(p.at),
+        'Invoice Date': inv,
+        Days: days,
+      });
+    });
+  });
+  return rows.sort((a, b) => String(b['Printed at']).localeCompare(String(a['Printed at'])));
 }
 
 function assignmentRows(vehicles, pending) {
@@ -198,7 +332,7 @@ function buildArchiveWorkbook({ prints, carriers, cities }) {
     City: p.city || '',
     VIN: (p.vins || []).map((x) => x.vin || x).join(', '),
     'Printed by': p.printedBy || '',
-    At: p.at || '',
+    At: formatSaudi(p.at),
     Note: p.note || p.notes || '',
     Source: p.source || '',
     'Updated by': p.updatedBy || '',
@@ -217,9 +351,17 @@ function buildLiveSheetWorkbook(vehicles, prints) {
 }
 
 function buildDataWorkbook(vehicles, prints, pending) {
+  const notes = (prints || []).filter((p) => p && p.kind !== 'warehouse');
   const wb = XLSX.utils.book_new();
-  appendSheet(wb, 'Printed VINs', printedVinRows(prints));
   appendSheet(wb, 'Live Sheet', liveSheetRows(vehicles));
+  appendSheet(wb, 'Coordinator printed', coordinatorDetailRows(notes));
+  appendSheet(wb, 'Chart printed by who', chartPrintedByWho(notes));
+  appendSheet(wb, 'Chart printed by time', chartPrintedByTime(notes));
+  appendSheet(wb, 'Chart company city', chartCompanyCity(notes));
+  appendSheet(wb, 'Chart VSND status', countMap(vehicles, (v) => v.ops && v.ops.opsStatus));
+  appendSheet(wb, 'Chart stock', chartStock(vehicles, notes));
+  appendSheet(wb, 'Chart carrier', countMap(vehicles, (v) => v.ops && v.ops.carrier));
+  appendSheet(wb, 'Chart delivery time', chartDeliveryTime(vehicles, notes));
   appendSheet(wb, 'Assignments', assignmentRows(vehicles, pending));
   return wb;
 }
@@ -242,7 +384,7 @@ function buildAdminWorkbook(opts) {
     kpiEngine,
   } = opts;
   const monthVehicles = (vehicles || []).filter((v) => inMonth(v, month));
-  const monthPrints = (prints || []).filter((p) => String((p && p.at) || '').slice(0, 7) === month);
+  const monthPrints = (prints || []).filter((p) => saudiMonth(p.at) === month);
   const printed = monthVehicles.filter((v) => v.ops && v.ops.coordinatorPrintedAt);
   const memos = printed.filter((v) => String(v.ops.coordinatorPrintKind || '') !== 'warehouse');
   const warehouse = printed.filter((v) => String(v.ops.coordinatorPrintKind || '') === 'warehouse');
@@ -293,7 +435,7 @@ function buildAdminWorkbook(opts) {
       VIN: v.vin,
       Product: (v.raw && v.raw.product) || '',
       Customer: (v.raw && v.raw.userName) || '',
-      'Printed at': v.ops.coordinatorPrintedAt || '',
+      'Printed at': formatSaudi(v.ops.coordinatorPrintedAt),
       'Printed by': v.ops.coordinatorPrintedBy || '',
       Invoice: v.ops.coordinatorPrintInvoice || '',
     });
@@ -368,7 +510,7 @@ function buildAdminWorkbook(opts) {
     City: p.city || '',
     VIN: (p.vins || []).map((x) => x.vin || x).join(', '),
     'Printed by': p.printedBy || '',
-    At: p.at || '',
+    At: formatSaudi(p.at),
   })));
 
   appendSheet(wb, 'Companies', (carriers || []).map((name) => ({ Company: name })));
@@ -382,6 +524,8 @@ function buildAdminWorkbook(opts) {
 
 module.exports = {
   stamp,
+  formatSaudi,
+  saudiMonth,
   writeBuffer,
   appendSheet,
   liveSheetRows,

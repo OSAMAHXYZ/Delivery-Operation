@@ -196,14 +196,21 @@
   }
 
   function fmtPrintWhen(iso) {
-    if (!iso) return '—';
-    try {
-      return new Date(iso).toLocaleString('en-GB', {
-        day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
-      });
-    } catch (_) {
-      return String(iso).slice(0, 16);
+    const s = String(iso || '').trim();
+    if (!s) return '—';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+      const [y, m, d] = s.split('-');
+      return `${d}/${m}/${y}`;
     }
+    const when = new Date(s);
+    if (Number.isNaN(when.getTime())) return s.slice(0, 16);
+    return when.toLocaleString('en-GB', {
+      timeZone: 'Asia/Riyadh',
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
   }
 
   async function loadPrintedMemos() {

@@ -35,7 +35,7 @@
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   };
   const fmtDay = (ms) => (ms == null ? '—' : new Date(ms).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }));
-  const fmtWhen = (ms) => (ms == null ? '—' : new Date(ms).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }));
+  const fmtWhen = (ms) => (ms == null ? '—' : new Date(ms).toLocaleString('en-GB', { timeZone: 'Asia/Riyadh', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }));
   const fmtDays = (d) => (d == null || !isFinite(d) ? '—' : d < 1 ? `${Math.round(d * 24)}h` : `${d.toFixed(1)}d`);
   const vinOf = (v) => String((v && (v.vin || v.chassis)) || v || '').trim().toUpperCase();
   const isNote = (p) => p && p.kind !== 'warehouse';
