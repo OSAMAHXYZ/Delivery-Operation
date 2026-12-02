@@ -3260,33 +3260,40 @@ function createDeliveryTransformationRouter(opts = {}) {
         const blocked = excludedIds(rules, t);
         let pick = null;
         let suggestReason = '';
+        const hanouf = employees.find((u) => u.id === 'hanouf');
+        const evenSplit = () => {
+          const pool = available.filter((u) => !blocked.has(u.id));
+          return pool.reduce((best, u) => {
+            if (!best) return u;
+            const a = byType[u.id][t] || 0;
+            const b = byType[best.id][t] || 0;
+            return a < b || (a === b && total[u.id] < total[best.id]) ? u : best;
+          }, null);
+        };
         if (mappedId) {
           const mapped = employees.find((u) => u.id === mappedId);
-          if (mapped && !onVacation(mapped.id)) {
+          if (mapped && !onVacation(mapped.id) && !blocked.has(mapped.id)) {
             pick = mapped;
             suggestReason = 'advisor';
           }
-        } else {
-          const hanouf = employees.find((u) => u.id === 'hanouf');
+        }
+        if (!pick && advisor) {
           if (hanouf && !onVacation(hanouf.id) && !blocked.has(hanouf.id)) {
             pick = hanouf;
             suggestReason = 'fallback';
           } else if (typeAllowed(t)) {
-            const pool = available.filter((u) => !blocked.has(u.id));
-            pick = pool.reduce((best, u) => {
-              if (!best) return u;
-              const a = byType[u.id][t] || 0;
-              const b = byType[best.id][t] || 0;
-              return a < b || (a === b && total[u.id] < total[best.id]) ? u : best;
-            }, null);
+            pick = evenSplit();
             if (pick) suggestReason = 'sales-type';
           }
-          if (!pick && rules.fallbackEmployeeId && rules.fallbackEmployeeId !== 'hanouf' && !blocked.has(rules.fallbackEmployeeId)) {
-            const fallback = employees.find((u) => u.id === rules.fallbackEmployeeId);
-            if (fallback && !onVacation(fallback.id)) {
-              pick = fallback;
-              suggestReason = 'fallback';
-            }
+        } else if (!pick && typeAllowed(t)) {
+          pick = evenSplit();
+          if (pick) suggestReason = 'sales-type';
+        }
+        if (!pick && rules.fallbackEmployeeId && !blocked.has(rules.fallbackEmployeeId)) {
+          const fallback = employees.find((u) => u.id === rules.fallbackEmployeeId);
+          if (fallback && !onVacation(fallback.id)) {
+            pick = fallback;
+            suggestReason = 'fallback';
           }
         }
         if (pick && !p.cancelChanged) {
@@ -3399,6 +3406,7 @@ function createDeliveryTransformationRouter(opts = {}) {
       v.ops.updatedBy = req.dtUser.name;
       v.ops.updatedAt = now;
       forceVinOntoMonth(v, currentMonthKey());
+      v.ops.keptOnMonth = currentMonthKey();
       store.upsertVehicle(store.vehicleKey(vin) || vin, v);
       if (pending[vin]) delete pending[vin];
       store.pushAudit({
@@ -3481,6 +3489,8 @@ function createDeliveryTransformationRouter(opts = {}) {
           inventoryOwnerId: p.inventoryOwnerId || '',
           inventoryOwnerName: p.inventoryOwnerName || '',
           inventoryClaimedAt: p.inventoryClaimedAt || '',
+          sheetMonth: currentMonthKey(),
+          keptOnMonth: currentMonthKey(),
         },
         createdAt: now,
         createdBy: req.dtUser.name,

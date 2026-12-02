@@ -72,6 +72,16 @@ function rollSheetMonths(store) {
   store.allVehicles().forEach((v) => {
     if (!v.ops) v.ops = {};
     const fromProforma = proformaMonth(v);
+    const kept = String(v.ops.keptOnMonth || '');
+    // Brought forward from last month, then the status changed: stay on that month.
+    if (isStayStatus(v.ops.opsStatus) && /^\d{4}-\d{2}$/.test(kept)) {
+      if (String(v.ops.sheetMonth || '') !== kept) {
+        v.ops.sheetMonthFrom = v.ops.sheetMonth || '';
+        v.ops.sheetMonth = kept;
+        changed += 1;
+      }
+      return;
+    }
     // More than one month old: keep the car on its proforma month with the status it already has.
     if (fromProforma && fromProforma < prevYm) {
       if (String(v.ops.sheetMonth || '') !== fromProforma) {
@@ -98,20 +108,35 @@ function rollSheetMonths(store) {
     if (!/^\d{4}-\d{2}$/.test(String(v.ops.sheetMonth || ''))) {
       if (first) v.ops.sheetMonth = prevYm || nowYm;
       else if (stay && fromProforma) v.ops.sheetMonth = fromProforma;
-      else v.ops.sheetMonth = nowYm;
+      else {
+        v.ops.sheetMonth = nowYm;
+        if (fromProforma && fromProforma < nowYm) {
+          v.ops.sheetMonthFrom = fromProforma;
+          v.ops.keptOnMonth = nowYm;
+        }
+      }
       changed += 1;
     }
     const filed = String(v.ops.sheetMonth || '');
     if (!stay && filed < nowYm) {
       v.ops.sheetMonthFrom = filed;
       v.ops.sheetMonth = nowYm;
+      if (filed === prevYm || fromProforma === prevYm) v.ops.keptOnMonth = nowYm;
       changed += 1;
     } else if (stay && filed === nowYm && fromProforma && fromProforma < nowYm) {
-      const prior = String(v.ops.sheetMonthFrom || '');
-      const back = /^\d{4}-\d{2}$/.test(prior) && prior < nowYm ? prior : prevYm;
-      if (back && back !== filed) {
-        v.ops.sheetMonth = back;
-        changed += 1;
+      const carried = kept === nowYm || String(v.ops.sheetMonthFrom || '') === prevYm || fromProforma === prevYm;
+      if (carried) {
+        if (kept !== nowYm) {
+          v.ops.keptOnMonth = nowYm;
+          changed += 1;
+        }
+      } else {
+        const prior = String(v.ops.sheetMonthFrom || '');
+        const back = /^\d{4}-\d{2}$/.test(prior) && prior < nowYm ? prior : prevYm;
+        if (back && back !== filed) {
+          v.ops.sheetMonth = back;
+          changed += 1;
+        }
       }
     }
   });
