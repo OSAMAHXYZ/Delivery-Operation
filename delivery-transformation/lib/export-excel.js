@@ -1,6 +1,20 @@
 'use strict';
 
 const XLSX = require('xlsx');
+const { STATUSES } = require('./constants');
+
+function canonicalStatus(value) {
+  let s = String(value || '').trim().replace(/^[a-zA-Z]\.\s*/u, '').trim();
+  if (!s) return '';
+  const lower = s.toLowerCase();
+  if (lower === 'claimed') return 'Claimed';
+  if (lower === 'psfu') return 'PSFU';
+  if (s === 'صادر') return 'صادرة';
+  if (s === 'معلقه') return 'معلقة';
+  if (s === 'إلغاء' || s === 'إلغا') return 'الغاء';
+  const exact = STATUSES.find((st) => st.toLowerCase() === lower);
+  return exact || s;
+}
 
 function stamp() {
   return new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -56,7 +70,7 @@ function liveSheetRows(vehicles) {
     return {
       '#': i + 1,
       Employee: ops.assignedEmployeeName || '',
-      Status: ops.opsStatus || '',
+      Status: canonicalStatus(ops.opsStatus),
       VIN: v.vin || '',
       'Proforma Date': raw.proformaDate || '',
       'Sales Order': raw.salesOrder || '',
@@ -280,7 +294,7 @@ function assignmentRows(vehicles, pending) {
       VIN: v.vin || '',
       Employee: ops.assignedEmployeeName || '',
       'Employee Id': ops.assignedEmployeeId || '',
-      Status: ops.opsStatus || '',
+      Status: canonicalStatus(ops.opsStatus),
       'Sales Type': raw.salesType || '',
       'S/A': raw.salesAdvisor || '',
       'Proforma Date': raw.proformaDate || '',
@@ -358,7 +372,7 @@ function buildDataWorkbook(vehicles, prints, pending) {
   appendSheet(wb, 'Chart printed by who', chartPrintedByWho(notes));
   appendSheet(wb, 'Chart printed by time', chartPrintedByTime(notes));
   appendSheet(wb, 'Chart company city', chartCompanyCity(notes));
-  appendSheet(wb, 'Chart VSND status', countMap(vehicles, (v) => v.ops && v.ops.opsStatus));
+  appendSheet(wb, 'Chart VSND status', countMap(vehicles, (v) => canonicalStatus(v.ops && v.ops.opsStatus) || '(blank)'));
   appendSheet(wb, 'Chart stock', chartStock(vehicles, notes));
   appendSheet(wb, 'Chart carrier', countMap(vehicles, (v) => v.ops && v.ops.carrier));
   appendSheet(wb, 'Chart delivery time', chartDeliveryTime(vehicles, notes));
@@ -515,7 +529,7 @@ function buildAdminWorkbook(opts) {
 
   appendSheet(wb, 'Companies', (carriers || []).map((name) => ({ Company: name })));
   appendSheet(wb, 'Cities', (cities || []).map((name) => ({ City: name })));
-  appendSheet(wb, 'By status', countMap(monthVehicles, (v) => v.ops && v.ops.opsStatus));
+  appendSheet(wb, 'By status', countMap(monthVehicles, (v) => canonicalStatus(v.ops && v.ops.opsStatus) || '(blank)'));
   appendSheet(wb, 'By employee', countMap(monthVehicles, (v) => v.ops && v.ops.assignedEmployeeName));
   appendSheet(wb, 'By carrier', countMap(monthVehicles, (v) => v.ops && v.ops.carrier));
 

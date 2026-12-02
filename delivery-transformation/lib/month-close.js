@@ -59,8 +59,8 @@ function proformaMonth(vehicle) {
 
 /**
  * File the live sheet by month.
- * PSFU, Claimed, and تم التسليم stay in last month.
- * Every other status is transferred to the current month and stays there.
+ * A proforma older than last month stays in that proforma month with its status.
+ * Last month: PSFU, Claimed, and تم التسليم stay. Every other status moves to this month.
  */
 function rollSheetMonths(store) {
   const now = riyadhParts();
@@ -71,6 +71,20 @@ function rollSheetMonths(store) {
   let changed = 0;
   store.allVehicles().forEach((v) => {
     if (!v.ops) v.ops = {};
+    const fromProforma = proformaMonth(v);
+    // More than one month old: keep the car on its proforma month with the status it already has.
+    if (fromProforma && fromProforma < prevYm) {
+      if (String(v.ops.sheetMonth || '') !== fromProforma) {
+        v.ops.sheetMonthFrom = v.ops.sheetMonth || '';
+        v.ops.sheetMonth = fromProforma;
+        changed += 1;
+      }
+      if (String(v.ops.forceMonth || '') !== fromProforma) {
+        v.ops.forceMonth = fromProforma;
+        changed += 1;
+      }
+      return;
+    }
     const forced = String(v.ops.forceMonth || '');
     if (/^\d{4}-\d{2}$/.test(forced)) {
       if (String(v.ops.sheetMonth || '') !== forced) {
@@ -81,7 +95,6 @@ function rollSheetMonths(store) {
       return;
     }
     const stay = isStayStatus(v.ops.opsStatus);
-    const fromProforma = proformaMonth(v);
     if (!/^\d{4}-\d{2}$/.test(String(v.ops.sheetMonth || ''))) {
       if (first) v.ops.sheetMonth = prevYm || nowYm;
       else if (stay && fromProforma) v.ops.sheetMonth = fromProforma;
@@ -113,7 +126,7 @@ function rollSheetMonths(store) {
     user: 'System',
     action: 'sheet_month_roll',
     oldValue: prevYm,
-    newValue: `${nowYm} · other statuses moved here · PSFU / Claimed / تم التسليم stay in their month`,
+    newValue: `${nowYm} · proforma older than last month stays put · other statuses moved here · PSFU / Claimed / تم التسليم stay in their month`,
   });
   store.save();
   return { month: nowYm, previousMonth: prevYm, changed };
