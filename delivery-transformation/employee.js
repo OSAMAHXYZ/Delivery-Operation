@@ -793,7 +793,7 @@
         { id: 'upload', label: 'Upload VINs' },
       ] : []),
       ...(canUploadSalesRaw() ? [{ id: 'sales-raw', label: 'Sales Raw' }] : []),
-      ...(isRuba() ? [{
+      ...(canManageAppointments() ? [{
         id: 'appointment',
         label: (state.appointmentOpen || state.appointmentDue)
           ? `Appointment (${(state.appointmentOpen || 0) + (state.appointmentDue || 0)})`
@@ -2467,7 +2467,7 @@
 
   // ——— Appointment (Ruba · Guest Exp = Yes) ———
   async function loadAppointmentBadge() {
-    if (!isRuba()) return;
+    if (!canManageAppointments()) return;
     try {
       const data = await api('/appointments');
       state.appointmentOpen = data.open || 0;

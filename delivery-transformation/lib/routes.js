@@ -78,10 +78,12 @@ function canEditAnyVin(sessionUser) {
   return !!(u && u.canEditAnyVin);
 }
 
-function canManageAppointments(sessionUser) {
+function canManageAppointments(sessionUser, extraIds) {
   if (!sessionUser) return false;
   if (isManager(sessionUser.role)) return true;
-  return sessionUser.userId === 'ruba' || sessionUser.id === 'ruba';
+  const id = String(sessionUser.userId || sessionUser.id || '').toLowerCase();
+  if (id === 'ruba') return true;
+  return !!(extraIds && extraIds.has(id));
 }
 
 function userRecord(sessionUser) {
@@ -110,11 +112,11 @@ function canAssignCarrier(sessionUser) {
   return CARRIER_ASSIGNERS.has(String(sessionUser.userId || sessionUser.id || '').trim().toLowerCase());
 }
 
-function publicUserFlags(sessionUser) {
+function publicUserFlags(sessionUser, extraIds) {
   return {
     canUploadSalesRaw: canUploadSalesRaw(sessionUser),
     canEditAnyVin: canEditAnyVin(sessionUser),
-    canManageAppointments: canManageAppointments(sessionUser),
+    canManageAppointments: canManageAppointments(sessionUser, extraIds),
     canCoordinate: canCoordinate(sessionUser),
     canInventory: canInventory(sessionUser),
     canAssignCarrier: canAssignCarrier(sessionUser),
@@ -407,6 +409,13 @@ function createDeliveryTransformationRouter(opts = {}) {
       if (roles.includes('hanouf') && isManager(req.dtUser)) return next();
       return res.status(403).json({ error: 'Forbidden for this role' });
     };
+  }
+
+  function guestExpIds() {
+    const saved = store.data.meta && store.data.meta.guestExpUserIds;
+    const ids = new Set((Array.isArray(saved) ? saved : []).map((id) => String(id || '').trim().toLowerCase()).filter(Boolean));
+    ids.add('ruba');
+    return ids;
   }
 
   function userPasswordMap() {
@@ -751,7 +760,7 @@ function createDeliveryTransformationRouter(opts = {}) {
         id: user.id,
         name: user.name,
         role: user.role,
-        ...publicUserFlags({ userId: user.id, role: user.role }),
+        ...publicUserFlags({ userId: user.id, role: user.role }, guestExpIds()),
       },
     });
   });
@@ -814,7 +823,7 @@ function createDeliveryTransformationRouter(opts = {}) {
         id: req.dtUser.userId,
         name: req.dtUser.name,
         role: req.dtUser.role,
-        ...publicUserFlags(req.dtUser),
+        ...publicUserFlags(req.dtUser, guestExpIds()),
       },
     });
   });
@@ -2170,9 +2179,12 @@ function createDeliveryTransformationRouter(opts = {}) {
         if (isToday) summary.todayOnSystem += 1;
         summary.matched += 1;
         let changed = false;
+        const refreshLocation = ['hanouf', 'rasha'].includes(String(req.dtUser.userId || req.dtUser.id || '').toLowerCase());
         Object.entries(item.raw).forEach(([k, val]) => {
           if (val === '' || val == null) return;
-          if (String(v.raw[k] || '').trim()) return;
+          const refresh = refreshLocation && (k === 'vehicleLocation' || k === 'gtLocation');
+          if (!refresh && String(v.raw[k] || '').trim()) return;
+          if (String(v.raw[k] || '') === String(val)) return;
           v.raw[k] = val;
           changed = true;
         });
@@ -2198,12 +2210,56 @@ function createDeliveryTransformationRouter(opts = {}) {
       } else {
         summary.hanoufSalesIndexed = false;
       }
+      const uploadedVins = new Set(parsed.items.map((item) => normVin(item.vin)));
+      let autoAssigned = 0;
+      buildAssignmentView().rows.forEach((row) => {
+        if (!row || row.cancelChanged || !row.suggestedEmployeeId) return;
+        if (!uploadedVins.has(normVin(row.vin))) return;
+        const waiting = pendingMap();
+        const key = waiting[row.vin] ? row.vin : (waiting[normVin(row.vin)] ? normVin(row.vin) : '');
+        const p = key ? waiting[key] : null;
+        if (!p || p.cancelChanged || store.getVehicle(row.vin)) return;
+        const emp = findAssignable(row.suggestedEmployeeId);
+        if (!emp || onVacation(emp.id)) return;
+        store.upsertVehicle(row.vin, {
+          vin: row.vin,
+          storeKey: row.vin,
+          raw: { ...emptyRaw(), ...rawFromSales(row.vin), ...p.raw, vin: row.vin },
+          ops: {
+            ...emptyOps(),
+            assignedEmployeeId: emp.id,
+            assignedEmployeeName: emp.name,
+            assignedBy: req.dtUser.name,
+            assignedAt: now,
+            updatedAt: now,
+            updatedBy: req.dtUser.name,
+            inventoryOwnerId: p.inventoryOwnerId || '',
+            inventoryOwnerName: p.inventoryOwnerName || '',
+            inventoryClaimedAt: p.inventoryClaimedAt || '',
+            sheetMonth: currentMonthKey(),
+            keptOnMonth: currentMonthKey(),
+          },
+          createdAt: now,
+          createdBy: req.dtUser.name,
+          rawUpdatedAt: now,
+        });
+        delete waiting[key];
+        autoAssigned += 1;
+        store.pushAudit({
+          vin: row.vin,
+          user: req.dtUser.name,
+          action: 'auto_assign_schedule',
+          oldValue: '(sales raw)',
+          newValue: emp.name,
+        });
+      });
+      summary.autoAssigned = autoAssigned;
       store.pushAudit({
         vin: '',
         user: req.dtUser.name,
         action: 'upload_sales_raw',
         oldValue: filename,
-        newValue: `${summary.matched} matched · ${summary.updated} updated · ${summary.assignable} to Assignment · ${summary.cancelReview} الغاء kept for review`,
+        newValue: `${summary.matched} matched · ${summary.updated} updated · ${summary.autoAssigned || 0} auto-assigned · ${summary.assignable} to Assignment · ${summary.cancelReview} الغاء kept for review`,
       });
       store.save();
       summary.pendingTotal = Object.keys(pending).length;
@@ -2212,7 +2268,7 @@ function createDeliveryTransformationRouter(opts = {}) {
   );
 
   router.get('/appointments', auth, (req, res) => {
-    if (!canManageAppointments(req.dtUser)) {
+    if (!canManageAppointments(req.dtUser, guestExpIds())) {
       return res.status(403).json({ error: 'Forbidden' });
     }
     const now = Date.now();
@@ -2235,8 +2291,8 @@ function createDeliveryTransformationRouter(opts = {}) {
   });
 
   router.post('/vehicles/:vin/appointment', auth, (req, res) => {
-    if (!canManageAppointments(req.dtUser)) {
-      return res.status(403).json({ error: 'Only Ruba can set appointments' });
+    if (!canManageAppointments(req.dtUser, guestExpIds())) {
+      return res.status(403).json({ error: 'This user cannot set a Guest Exp time' });
     }
     const v = store.getVehicle(req.params.vin);
     if (!v) return res.status(404).json({ error: 'VIN not found' });
@@ -3335,10 +3391,31 @@ function createDeliveryTransformationRouter(opts = {}) {
           afterBySalesType: byType[u.id],
           onVacation: x.onVacation,
           vacationUntil: x.until,
+          guestExp: guestExpIds().has(u.id),
         };
       }),
     };
   }
+
+  router.put('/guest-exp-users', auth, requireRole('admin'), (req, res) => {
+    const ids = [...new Set((Array.isArray(req.body && req.body.ids) ? req.body.ids : [])
+      .map((id) => {
+        const emp = findAssignable(id);
+        return emp ? emp.id : '';
+      })
+      .filter(Boolean))];
+    if (!ids.includes('ruba')) ids.push('ruba');
+    if (!store.data.meta || typeof store.data.meta !== 'object') store.data.meta = {};
+    store.data.meta.guestExpUserIds = ids;
+    store.pushAudit({
+      user: req.dtUser.name,
+      action: 'set_guest_exp_users',
+      oldValue: '',
+      newValue: ids.join(', '),
+    });
+    store.save();
+    return res.json({ ok: true, ids });
+  });
 
   /** Hanouf marks an employee on / off vacation: { employeeId, onVacation, until } */
   router.put('/vacation', auth, requireRole('admin', 'hanouf'), (req, res) => {
@@ -3407,6 +3484,10 @@ function createDeliveryTransformationRouter(opts = {}) {
       v.ops.updatedAt = now;
       forceVinOntoMonth(v, currentMonthKey());
       v.ops.keptOnMonth = currentMonthKey();
+      if (body.guestExp) {
+        v.ops.guestCenter = 'Yes';
+        v.ops.guestCenterAuto = '';
+      }
       store.upsertVehicle(store.vehicleKey(vin) || vin, v);
       if (pending[vin]) delete pending[vin];
       store.pushAudit({
@@ -3418,6 +3499,12 @@ function createDeliveryTransformationRouter(opts = {}) {
       });
       return { vin, ok: true, employee: emp.name };
     });
+    if (body.guestExp && emp) {
+      const ids = guestExpIds();
+      ids.add(emp.id);
+      if (!store.data.meta || typeof store.data.meta !== 'object') store.data.meta = {};
+      store.data.meta.guestExpUserIds = [...ids];
+    }
     store.save();
     return res.json({ ok: true, results });
   });

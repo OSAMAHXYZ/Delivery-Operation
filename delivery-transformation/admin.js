@@ -2855,9 +2855,17 @@
       sel.innerHTML = giveOptions(current);
     }
     const body = $('give-pending') && $('give-pending').querySelector('tbody');
+    const guestHost = $('guest-exp-users');
+    if (guestHost) {
+      guestHost.innerHTML = giveEmployees.map((e) => `<label class="aa-check"><input type="checkbox" class="guest-exp-user" value="${esc(e.id)}" ${e.guestExp || e.id === 'ruba' ? 'checked' : ''} ${e.id === 'ruba' ? 'disabled' : ''} /> ${esc(e.name)}</label>`).join('');
+    }
     if (!body) return;
     const ym = currentYm();
-    const rows = (data.rows || []).filter((r) => !ym || ymOfIso(r.proformaDate) === ym);
+    const prev = shiftMonth(ym, -1);
+    const rows = (data.rows || []).filter((r) => {
+      const m = ymOfIso(r.proformaDate);
+      return !ym || m === ym || m === prev;
+    });
     body.innerHTML = rows.map((r) => `<tr>
       <td>${esc(r.vin)}</td>
       <td>${esc(r.salesType || '')}</td>
@@ -2865,7 +2873,7 @@
       <td>${esc(r.proformaDate || '')}</td>
       <td>${esc(r.suggestedEmployeeName || '—')}</td>
       <td><select class="give-row-emp" data-vin="${esc(r.vin)}">${giveOptions('')}</select></td>
-    </tr>`).join('') || `<tr><td colspan="6">No VINs waiting in ${esc(monthLabel(ym) || ym)}. Type a VIN above to assign it now.</td></tr>`;
+    </tr>`).join('') || `<tr><td colspan="6">No VINs waiting in ${esc(monthLabel(ym) || ym)} or ${esc(monthLabel(prev) || prev)}. Type a VIN above to assign it now.</td></tr>`;
     body.querySelectorAll('.give-row-emp').forEach((sel) => {
       sel.addEventListener('change', () => {
         if (!sel.value) return;
@@ -2879,7 +2887,7 @@
     if (!vins.length) throw new Error('Type at least one VIN');
     if (!employeeId) throw new Error('Choose an employee');
     if (hint) hint.textContent = 'Assigning…';
-    const res = await api('/assignment/give', { method: 'POST', json: { vins, employeeId } });
+    const res = await api('/assignment/give', { method: 'POST', json: { vins, employeeId, guestExp: !!($('give-guest') && $('give-guest').checked) } });
     const ok = (res.results || []).filter((r) => r.ok);
     const msg = `${ok.length} assigned`;
     if (hint) hint.textContent = msg;
@@ -3008,6 +3016,20 @@
     if (!btn) return;
     fillOrgForm(btn.dataset.orgEdit, btn.dataset.id);
   });
+  if ($('guest-exp-save')) {
+    $('guest-exp-save').addEventListener('click', () => {
+      const ids = [...document.querySelectorAll('.guest-exp-user:checked')].map((el) => el.value);
+      const hint = $('guest-exp-hint');
+      if (hint) hint.textContent = 'Saving…';
+      api('/guest-exp-users', { method: 'PUT', json: { ids } }).then(() => {
+        if (hint) hint.textContent = 'Saved. Those users can set a Guest Exp time.';
+        toast('Guest Exp users saved');
+      }).catch((err) => {
+        if (hint) hint.textContent = err.message || 'Could not save';
+      });
+    });
+  }
+
   if ($('give-form')) {
     $('give-form').addEventListener('submit', (e) => {
       e.preventDefault();

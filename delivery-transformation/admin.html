@@ -464,19 +464,30 @@
             <label for="give-employee">Assign to</label>
             <select id="give-employee" required></select>
           </div>
+          <label class="hint" style="display:flex;gap:8px;align-items:center">
+            <input type="checkbox" id="give-guest" />
+            Guest Exp = Yes, so this user can set the appointment time
+          </label>
           <button type="submit" class="btn-primary" style="width:auto">Assign</button>
           <span class="hint" id="give-hint"></span>
         </form>
       </div>
       <div class="card">
         <h2>Waiting from Sales Raw</h2>
-        <p class="hint">Choosing an employee assigns that VIN immediately.</p>
+        <p class="hint">Choosing an employee assigns that VIN immediately. The suggested name comes from the auto-assign rules. This list is this month and last month.</p>
         <div class="table-wrap">
           <table class="data" id="give-pending">
             <thead><tr><th>VIN</th><th>Sales type</th><th>S/A</th><th>Proforma</th><th>Suggested</th><th>Assign to</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
+      </div>
+      <div class="card">
+        <h2>Who can set a Guest Exp time</h2>
+        <p class="hint">Checked users get the Appointment page, the same way Ruba does, and can set the date and time. Ruba stays on.</p>
+        <div id="guest-exp-users" class="aa-checks"></div>
+        <button type="button" class="btn" id="guest-exp-save" style="margin-top:10px">Save Guest Exp users</button>
+        <span class="hint" id="guest-exp-hint"></span>
       </div>
       </div>
     </section>
@@ -680,6 +691,6 @@
   <script src="shared.js?v=20261003scope2"></script>
   <script src="live.js?v=20261130i"></script>
   <script src="admin-insights.js?v=20261202c"></script>
-  <script src="admin.js?v=20261202d"></script>
+  <script src="admin.js?v=20261203a"></script>
 </body>
 <
