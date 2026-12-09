@@ -246,6 +246,9 @@ const COORDINATOR_SHEET_OPS = [
   'carrierChangedFrom',
   'coordinatorPrintedAt',
   'coordinatorPrintLabel',
+  'noteChangedFrom',
+  'noteChangedBy',
+  'noteChangedAt',
   'updatedAt',
   'updatedBy',
 ];
@@ -869,6 +872,7 @@ function createDeliveryTransformationRouter(opts = {}) {
       prev = (store.data.prints || []).find((p) => p && p.id === editOf);
       if (!prev) return res.status(404).json({ error: 'المذكرة غير موجودة' });
     }
+    const snapshotCars = (req.body && req.body.snapshot && Array.isArray(req.body.snapshot.cars)) ? req.body.snapshot.cars : [];
     const marked = [];
     raw.forEach((item) => {
       const v = store.getVehicle(item);
@@ -892,6 +896,17 @@ function createDeliveryTransformationRouter(opts = {}) {
         if (invoiceNumber || (prev && prev.invoiceNumber)) {
           v.ops.coordinatorPrintInvoice = invoiceNumber || prev.invoiceNumber;
         }
+      }
+      const typed = snapshotCars.find((c) => normVin(c && c.chassis) === normVin(v.vin));
+      const remark = String((typed && typed.remarks) || '').trim();
+      const previousNote = String(v.ops.notes || '').trim();
+      if (remark && remark !== previousNote && (prev || !previousNote)) {
+        if (prev && previousNote) {
+          v.ops.noteChangedFrom = previousNote;
+          v.ops.noteChangedBy = req.dtUser.name;
+          v.ops.noteChangedAt = now;
+        }
+        v.ops.notes = remark;
       }
       v.ops.updatedAt = now;
       v.ops.updatedBy = req.dtUser.name;
@@ -919,7 +934,6 @@ function createDeliveryTransformationRouter(opts = {}) {
     }
     if (!Array.isArray(store.data.prints)) store.data.prints = [];
     // Display / internal VINs are typed by hand and may not be on the Live Sheet — log them anyway.
-    const snapshotCars = (req.body && req.body.snapshot && Array.isArray(req.body.snapshot.cars)) ? req.body.snapshot.cars : [];
     const printVins = kind === 'display'
       ? [...new Set(raw.map((item) => normVin(item)).filter(Boolean))]
       : marked;
@@ -1058,6 +1072,29 @@ function createDeliveryTransformationRouter(opts = {}) {
     return res.json({ ok: true, ...result, ...buildInventoryPayload(req.dtUser) });
   });
 
+  /** Original printed page, and the latest urgent edit of that same page when one exists. */
+  function printPagesForVin(vin) {
+    const key = normVin(vin);
+    if (!key) return { printId: '', changedId: '' };
+    const related = (store.data.prints || []).filter((p) =>
+      Array.isArray(p && p.vins) && p.vins.some((item) => normVin((item && item.vin) || item) === key)
+    );
+    if (!related.length) return { printId: '', changedId: '' };
+    const byId = new Map(related.map((p) => [p.id, p]));
+    const roots = related.filter((p) => !p.replaces && !p.editedFrom);
+    const root = roots.slice().sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')))[0] || related[0];
+    let cursor = root;
+    const seen = new Set();
+    while (cursor && cursor.supersededBy && byId.has(cursor.supersededBy) && !seen.has(cursor.id)) {
+      seen.add(cursor.id);
+      cursor = byId.get(cursor.supersededBy);
+    }
+    return {
+      printId: root && root.id ? root.id : '',
+      changedId: cursor && root && cursor.id !== root.id ? cursor.id : '',
+    };
+  }
+
   /** Live Sheet — every role can list; edit only admin/employee via PATCH */
   function dataRev() {
     const meta = store.data.meta || {};
@@ -1149,7 +1186,15 @@ function createDeliveryTransformationRouter(opts = {}) {
       bySalesType,
       readOnly: isCoordinator,
       imports: store.data.meta.imports || {},
-      rows: list.map((v) => publicVehicle(v, req.dtUser, { sheet: sheetView })),
+      rows: list.map((v) => {
+        const row = publicVehicle(v, req.dtUser, { sheet: sheetView });
+        const pages = printPagesForVin(v.vin);
+        if (row && row.ops) {
+          row.ops.printPageId = pages.printId;
+          row.ops.changedPageId = pages.changedId;
+        }
+        return row;
+      }),
     });
   });
 
@@ -2778,9 +2823,6 @@ function createDeliveryTransformationRouter(opts = {}) {
   });
 
   router.get('/prints/:id', auth, (req, res) => {
-    if (!canCoordinate(req.dtUser) && req.dtUser.role !== 'admin') {
-      return res.status(403).json({ error: 'Forbidden' });
-    }
     const id = String((req.params && req.params.id) || '').trim();
     const print = (store.data.prints || []).find((p) => p && p.id === id);
     if (!print) return res.status(404).json({ error: 'المذكرة غير موجودة' });

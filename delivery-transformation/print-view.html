@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>الصفحة المطبوعة</title>
+  <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;800&display=swap" rel="stylesheet" />
+  <style>
+    body { margin: 0; background: #f4f1ea; color: #1c1917; font-family: Tajawal, sans-serif; }
+    main { max-width: 880px; margin: 24px auto; background: #fff; border: 1px solid #e7e5e4; border-radius: 12px; padding: 28px 32px; }
+    h1 { margin: 0 0 8px; font-size: 1.4rem; }
+    .meta { color: #57534e; margin-bottom: 18px; }
+    .banner { background: #fff7ed; border: 1px solid #fdba74; color: #9a3412; border-radius: 8px; padding: 8px 12px; margin-bottom: 16px; font-weight: 800; }
+    a { color: #1d4ed8; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border: 1px solid #e7e5e4; padding: 8px 10px; text-align: right; }
+    th { background: #fafaf9; }
+    .vin { direction: ltr; text-align: left; font-weight: 700; }
+    .err { color: #b91c1c; font-weight: 800; }
+  </style>
+</head>
+<body>
+  <main id="page">جاري فتح الصفحة…</main>
+  <script>
+    const KEYS = ['dt_xform_employee_token', 'dt_xform_coordinator_token', 'dt_xform_collector_token', 'dt_xform_token', 'dt_xform_inventory_token'];
+    function token() {
+      for (let i = 0; i < KEYS.length; i += 1) {
+        const value = localStorage.getItem(KEYS[i]);
+        if (value) return value;
+      }
+      return '';
+    }
+    function esc(s) {
+      return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+    const id = new URLSearchParams(location.search).get('id') || '';
+    const host = document.getElementById('page');
+    if (!id) {
+      host.innerHTML = '<p class="err">لا توجد صفحة.</p>';
+    } else {
+      fetch('/api/delivery-transformation/prints/' + encodeURIComponent(id), {
+        headers: { 'X-Delivery-Transform-Token': token() },
+      }).then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'تعذر فتح الصفحة');
+        const p = data.print || {};
+        const snap = p.snapshot || {};
+        const cars = (snap.cars && snap.cars.length) ? snap.cars : (p.vins || []);
+        const changed = !!(p.replaces || p.urgent || p.editedFrom);
+        const title = changed ? 'الصفحة المعدّلة' : 'الصفحة المطبوعة';
+        document.title = title;
+        const links = [
+          p.editedFrom ? `<a href="print-view.html?id=${encodeURIComponent(p.editedFrom)}">المطبوع</a>` : '',
+          p.supersededBy ? `<a href="print-view.html?id=${encodeURIComponent(p.supersededBy)}">التعديل الأحدث</a>` : '',
+        ].filter(Boolean).join(' · ');
+        host.innerHTML = `
+          <h1>${esc(title)}</h1>
+          ${changed ? '<div class="banner">تم تغييره من المطبوع الى التعديل</div>' : ''}
+          <div class="meta">
+            ${esc(p.invoiceNumber ? 'فاتورة ' + p.invoiceNumber : '')}
+            ${esc(p.company ? ' · ' + p.company : '')}
+            ${esc(p.city ? ' · ' + p.city : '')}
+            ${esc(p.at ? ' · ' + String(p.at).replace('T', ' ').slice(0, 16) : '')}
+            ${esc(p.printedBy ? ' · ' + p.printedBy : '')}
+            ${p.editedBy ? esc(' · عدّله ' + p.editedBy) : ''}
+          </div>
+          ${links ? `<p>${links}</p>` : ''}
+          <table>
+            <thead><tr><th>السيارة</th><th>VIN</th><th>اللوحة</th><th>الملاحظات</th></tr></thead>
+            <tbody>
+              ${cars.map((c) => `<tr>
+                <td>${esc(c.model || c.product || '—')}</td>
+                <td class="vin">${esc(c.chassis || c.vin || '—')}</td>
+                <td>${esc(c.plate || '—')}</td>
+                <td>${esc(c.remarks || '—')}</td>
+              </tr>`).join('') || '<tr><td colspan="4">—</td></tr>'}
+            </tbody>
+          </table>`;
+      }).catch((err) => {
+        host.innerHTML = `<p class="err">${esc(err.message || 'تعذر فتح الصفحة')}</p>`;
+      });
+    }
+  </script>
+</body>
+</html>

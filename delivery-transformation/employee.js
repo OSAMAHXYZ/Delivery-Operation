@@ -439,6 +439,27 @@
     return `<div class="carrier-changed" dir="rtl" title="${esc(tip)}">تم تغييره من ${esc(from)} الى ${esc(to || '—')}</div>`;
   }
 
+  function noteChangeNote(ops) {
+    const from = String((ops && ops.noteChangedFrom) || '').trim();
+    if (!from) return '';
+    const to = String((ops && ops.notes) || '').trim();
+    const by = String((ops && ops.noteChangedBy) || '').trim();
+    const at = String((ops && ops.noteChangedAt) || '').replace('T', ' ').slice(0, 16);
+    const tip = ['عدّله المنسق', by, at].filter(Boolean).join(' · ');
+    return `<div class="carrier-changed" dir="rtl" title="${esc(tip)}">تم تغييره من ${esc(from)} الى ${esc(to || '—')}</div>`;
+  }
+
+  function printPageLinks(ops) {
+    const printed = String((ops && ops.printPageId) || '').trim();
+    const changed = String((ops && ops.changedPageId) || '').trim();
+    if (!printed && !changed) return '—';
+    const href = (id) => `print-view.html?id=${encodeURIComponent(id)}`;
+    if (printed && changed) {
+      return `<div class="print-links" dir="rtl">تم تغييره من <a href="${href(printed)}" target="_blank" rel="noopener">المطبوع</a> الى <a href="${href(changed)}" target="_blank" rel="noopener">التعديل</a></div>`;
+    }
+    return `<div class="print-links"><a href="${href(printed || changed)}" target="_blank" rel="noopener">المطبوع</a></div>`;
+  }
+
   function readOnlyValue(type, value) {
     if (type === 'status') return `<span class="cell-status">${statusBadge(value)}</span>`;
     if (type === 'yn') return ynBadge(value);
@@ -1662,7 +1683,8 @@
       { key: 'reg', label: 'إصدار الاستمارة', html: (r) => cell(r, 'registrationIssueDate', 'date') },
       { key: 'city', label: 'مدينة الترحيل', html: (r) => cell(r, 'transferCity', 'city') },
       { key: 'carrier', label: 'الناقل', html: (r) => cell(r, 'carrier', 'carrier') + carrierChangeNote(r.ops) },
-      { key: 'notes', label: 'ملاحظات', html: (r) => cell(r, 'notes', 'notes') },
+      { key: 'notes', label: 'ملاحظات', html: (r) => cell(r, 'notes', 'notes') + noteChangeNote(r.ops) },
+      { key: 'page', label: 'الصفحة', html: (r) => printPageLinks(r.ops) },
       { key: 'updated', label: 'Updated', html: (r) => esc((r.ops.updatedAt || '').replace('T', ' ').slice(0, 19) || '—') },
       { key: 'by', label: 'By', html: (r) => esc(na(r.ops.updatedBy)) },
     ];

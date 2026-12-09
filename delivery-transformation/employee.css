@@ -2702,6 +2702,16 @@ table.live-sheet tbody td.is-sel {
 .choice-lock.is-saved {
   box-shadow: 0 0 0 2px rgba(34, 139, 87, 0.18);
 }
+.print-links {
+  font-family: 'Tajawal', 'Inter', sans-serif;
+  font-size: 0.78rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.print-links a {
+  color: #1d4ed8;
+  text-decoration: underline;
+}
 .carrier-changed {
   margin-top: 4px;
   padding: 2px 8px;

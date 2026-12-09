@@ -717,7 +717,15 @@ Average: ${avg == null ? '—' : avg + ' days'}">
       ['مدينة الترحيل', (r) => esc(na(o(r).transferCity))],
       ['الناقل', (r) => `${carrierOf(r) ? `<b>${esc(carrierOf(r))}</b>` : '—'}${carrierChangeBadge(o(r))}`],
       ['المنسق', (r) => printedCell(o(r))],
-      ['ملاحظات', (r) => esc(na(o(r).notes))],
+      ['ملاحظات', (r) => `${esc(na(o(r).notes))}${o(r).noteChangedFrom ? `<div class="co-changed" dir="rtl">تم تغييره من ${esc(o(r).noteChangedFrom)} الى ${esc(o(r).notes || '—')}</div>` : ''}`],
+      ['الصفحة', (r) => {
+        const printed = String(o(r).printPageId || '').trim();
+        const changed = String(o(r).changedPageId || '').trim();
+        const href = (id) => `print-view.html?id=${encodeURIComponent(id)}`;
+        if (printed && changed) return `<div dir="rtl">تم تغييره من <a href="${href(printed)}" target="_blank" rel="noopener">المطبوع</a> الى <a href="${href(changed)}" target="_blank" rel="noopener">التعديل</a></div>`;
+        if (printed || changed) return `<a href="${href(printed || changed)}" target="_blank" rel="noopener">المطبوع</a>`;
+        return '—';
+      }],
       ['Updated', (r) => esc(String(o(r).updatedAt || '').replace('T', ' ').slice(0, 16) || '—')],
       ['By', (r) => esc(na(o(r).updatedBy))],
     ];
