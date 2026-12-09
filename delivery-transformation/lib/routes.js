@@ -2220,6 +2220,33 @@ function createDeliveryTransformationRouter(opts = {}) {
         summary.hanoufSalesIndexed = false;
       }
       const uploadedVins = new Set(parsed.items.map((item) => normVin(item.vin)));
+      let removedMissing = 0;
+      store.allVehicles().slice().forEach((v) => {
+        const key = normVin(v && v.vin);
+        if (!key || uploadedVins.has(key)) return;
+        store.deleteVehicle(v.storeKey || key);
+        removedMissing += 1;
+        store.pushAudit({
+          vin: key,
+          user: req.dtUser.name,
+          action: 'sales_raw_missing_removed',
+          oldValue: 'on sheet',
+          newValue: 'Not in this Sales Raw',
+        });
+      });
+      Object.keys(pending).forEach((key) => {
+        const waitingVin = normVin((pending[key] && pending[key].vin) || key);
+        if (waitingVin && !uploadedVins.has(waitingVin)) delete pending[key];
+      });
+      summary.removedMissing = removedMissing;
+      if (!store.data.meta || typeof store.data.meta !== 'object') store.data.meta = {};
+      store.data.meta.salesRawRules = {
+        deleteMissing: true,
+        updateChanged: true,
+        keepSameCancel: true,
+        autoAssign: true,
+        savedAt: now,
+      };
       let autoAssigned = 0;
       buildAssignmentView().rows.forEach((row) => {
         if (!row || row.cancelChanged || !row.suggestedEmployeeId) return;
@@ -2268,7 +2295,7 @@ function createDeliveryTransformationRouter(opts = {}) {
         user: req.dtUser.name,
         action: 'upload_sales_raw',
         oldValue: filename,
-        newValue: `${summary.matched} matched · ${summary.updated} updated · ${summary.cancelKept || 0} الغاء kept · ${summary.cancelStatusRemoved || 0} الغاء status removed · ${summary.autoAssigned || 0} auto-assigned · ${summary.assignable} to Assignment`,
+        newValue: `${summary.matched} matched · ${summary.updated} updated · ${summary.removedMissing || 0} removed · not in file · ${summary.cancelKept || 0} الغاء kept · ${summary.cancelStatusRemoved || 0} الغاء status removed · ${summary.autoAssigned || 0} auto-assigned · ${summary.assignable} to Assignment`,
       });
       store.save();
       summary.pendingTotal = Object.keys(pending).length;

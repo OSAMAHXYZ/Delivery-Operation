@@ -895,7 +895,7 @@
       assignment: ['Assignment', 'Proforma Date filled · Invoice Date empty · الغاء changes are reviewed, then assigned the same way'],
       targets: ['Team Targets', 'Each employee · VINs by sales type · total · target · Ach%'],
       upload: ['Upload VINs', `Delivery sheet · ${state.meta.currentMonth || 'this month'} and ${state.meta.previousMonth || 'last month'} proformas are all uploaded`],
-      'sales-raw': ['Sales Raw', 'Fills empty imported fields · existing entries stay · VINs are never deleted'],
+      'sales-raw': ['Sales Raw', 'Updates filled cells · a VIN missing from the next file is deleted · الغاء stays when the details match'],
       appointment: ['Appointment', 'Guest Exp = Yes · set date, time, and a timer for everyone'],
     };
     const t = titles[view] || ['Delivery Transformation', ''];
@@ -1353,15 +1353,17 @@
           <div><strong>${s.skippedInvoiced || 0}</strong><span>Skipped · has Invoice Date (V)</span></div>
           <div><strong>${s.skippedOnSystem || 0}</strong><span>Skipped · already on system</span></div>
           <div><strong>${s.duplicates || 0}</strong><span>Duplicate VINs in the file collapsed</span></div>
-          <div><strong>${s.clearedCancel || 0}</strong><span>الغاء removed · columns cleared</span></div>
-          <div><strong>${s.cancelReview || 0}</strong><span>الغاء changed · review then assign</span></div>
+          <div><strong>${s.removedMissing || 0}</strong><span>Deleted · not in this Sales Raw</span></div>
+          <div><strong>${s.cancelKept || 0}</strong><span>الغاء kept · same details</span></div>
+          <div><strong>${s.cancelStatusRemoved || 0}</strong><span>الغاء removed · details changed</span></div>
+          <div><strong>${s.autoAssigned || 0}</strong><span>Auto-assigned onto the schedule</span></div>
         </div>
         ${s.assignable ? `<p style="margin-top:10px"><b>${s.assignable}</b> unique VIN(s) with Proforma Date and no Invoice Date
           ${isManager() ? 'are waiting for your confirmation.' : 'were sent to Hanouf to confirm the assignment.'}
           <button type="button" class="btn" id="go-assignment">Open Assignment</button></p>` : ''}
         ${(s.cancelReviews || []).map((r) => `<p><b>${esc(r.vin)}</b> was الغاء for ${esc(r.was || '—')}. It changed to ${esc(r.now || '—')}. Review it, then assign it separately.</p>`).join('')}
         ${(s.clearedCancels || []).length ? `<p>${(s.clearedCancels || []).map((vin) => `<b>${esc(vin)}</b>`).join(', ')} removed from Sales Raw · imported columns cleared.</p>` : ''}
-        <p class="hint" style="margin-top:8px">A blank cell does not clear a saved value. Existing entries stay as they are and are never deleted. New VINs are added. A الغاء VIN for another customer is kept as its own row.</p>`;
+        <p class="hint" style="margin-top:8px">A blank cell does not clear a saved value. A VIN that is not in this file is deleted. A الغاء VIN with the same details stays. Different details update that VIN and remove الغاء. New VINs are auto-assigned.</p>`;
       const go = $('#go-assignment');
       if (go) go.addEventListener('click', () => setView('assignment'));
       await loadImportPanels();
