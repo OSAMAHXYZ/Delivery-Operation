@@ -1675,6 +1675,20 @@ function createDeliveryTransformationRouter(opts = {}) {
     return String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
   }
 
+  function sameRawDetails(savedRaw, incoming) {
+    const saved = savedRaw || {};
+    const nextRaw = incoming || {};
+    let compared = 0;
+    const same = Object.keys(RAW_LABELS).every((key) => {
+      const next = String(nextRaw[key] == null ? '' : nextRaw[key]).trim();
+      if (!next) return true;
+      compared += 1;
+      const prev = String(saved[key] == null ? '' : saved[key]).trim();
+      return personKey(prev) === personKey(next);
+    });
+    return compared === 0 || same;
+  }
+
   function isCancelStatus(v) {
     return String((v && v.ops && v.ops.opsStatus) || '').trim() === 'الغاء';
   }
@@ -2112,68 +2126,38 @@ function createDeliveryTransformationRouter(opts = {}) {
         clearedCancel: 0,
         cancelReview: 0,
         cancelReviews: [],
+        cancelKept: 0,
+        cancelStatusRemoved: 0,
       };
       const pending = pendingMap();
       parsed.items.forEach((item) => {
         const vin = normVin(item.vin);
-        const nextCustomer = personKey(item.raw && item.raw.userName);
-        const cancelled = vehiclesWithVin(vin).find((v) => isCancelStatus(v) && personKey(v.raw && v.raw.userName));
-        const previousCustomer = cancelled ? personKey(cancelled.raw && cancelled.raw.userName) : '';
-        if (cancelled && nextCustomer && previousCustomer !== nextCustomer) {
-          const other = findOtherSale(vin, item.raw);
-          if (other) {
-            if (applyImportedRaw(other, item.raw, now, req.dtUser.name)) {
-              store.upsertVehicle(other.storeKey || other.vin, other);
-              summary.updated += 1;
-            }
-            const otherKey = other.storeKey && other.storeKey !== vin ? other.storeKey : '';
-            if (otherKey) {
-              const savedOther = salesRawIndex()[otherKey];
-              salesRawIndex()[otherKey] = {
-                vin,
-                raw: { ...emptyRaw(), ...(other.raw || {}), vin },
-                columns: mergeSheetColumns(savedOther && savedOther.columns, item.columns),
-                at: now,
-                by: req.dtUser.name,
-              };
-            }
+        const cancelled = vehiclesWithVin(vin).find((row) => isCancelStatus(row));
+        if (cancelled) {
+          if (sameRawDetails(cancelled.raw, item.raw)) {
             summary.matched += 1;
+            summary.cancelKept += 1;
             return;
           }
-          const id = cancelPendingId(item);
-          const prev = pending[id] || {};
-          const raw = { ...emptyRaw(), ...(prev.raw || {}) };
-          Object.entries(item.raw || {}).forEach(([k, val]) => {
-            if (val === '' || val == null) return;
-            raw[k] = val;
+          applyImportedRaw(cancelled, item.raw, now, req.dtUser.name);
+          if (!cancelled.ops) cancelled.ops = emptyOps();
+          const oldStatus = String(cancelled.ops.opsStatus || '');
+          cancelled.ops.opsStatus = '';
+          const note = 'Status: الغاء → removed';
+          cancelled.ops.rawChangeLabel = cancelled.ops.rawChangeLabel ? `${cancelled.ops.rawChangeLabel} · ${note}` : note;
+          cancelled.ops.updatedAt = now;
+          cancelled.ops.updatedBy = req.dtUser.name;
+          store.upsertVehicle(cancelled.storeKey || cancelled.vin, cancelled);
+          store.pushAudit({
+            vin: cancelled.vin,
+            user: req.dtUser.name,
+            action: 'cancel_status_removed',
+            oldValue: oldStatus,
+            newValue: 'Status removed · Sales Raw details changed',
           });
-          raw.vin = vin;
-          const was = (cancelled.raw && cancelled.raw.userName) || '';
-          const nowName = raw.userName || '';
-          pending[id] = {
-            ...prev,
-            id,
-            vin,
-            raw,
-            columns: mergeSheetColumns(prev.columns, item.columns),
-            cancelChanged: true,
-            cancelFromCustomer: was,
-            cancelNote: `Status الغاء changed. Was ${was || '—'}. Now ${nowName || '—'}. Review, then assign separately.`,
-            uploadedBy: req.dtUser.name,
-            uploadedAt: now,
-            firstUploadedAt: prev.firstUploadedAt || prev.uploadedAt || now,
-            filename,
-            inventoryOwnerId: prev.inventoryOwnerId || '',
-            inventoryOwnerName: prev.inventoryOwnerName || '',
-            inventoryClaimedAt: prev.inventoryClaimedAt || '',
-          };
-          summary.cancelReview += 1;
-          summary.cancelReviews.push({
-            vin,
-            was,
-            now: nowName,
-            salesOrder: raw.salesOrder || '',
-          });
+          summary.matched += 1;
+          summary.updated += 1;
+          summary.cancelStatusRemoved += 1;
           return;
         }
         rememberSalesRaw(item.vin, item.raw, now, req.dtUser.name, { columns: item.columns });
@@ -2284,7 +2268,7 @@ function createDeliveryTransformationRouter(opts = {}) {
         user: req.dtUser.name,
         action: 'upload_sales_raw',
         oldValue: filename,
-        newValue: `${summary.matched} matched · ${summary.updated} updated · ${summary.autoAssigned || 0} auto-assigned · ${summary.assignable} to Assignment · ${summary.cancelReview} الغاء kept for review`,
+        newValue: `${summary.matched} matched · ${summary.updated} updated · ${summary.cancelKept || 0} الغاء kept · ${summary.cancelStatusRemoved || 0} الغاء status removed · ${summary.autoAssigned || 0} auto-assigned · ${summary.assignable} to Assignment`,
       });
       store.save();
       summary.pendingTotal = Object.keys(pending).length;

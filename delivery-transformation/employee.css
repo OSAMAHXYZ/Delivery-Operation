@@ -848,18 +848,24 @@ table.data .num {
   font-variant-numeric: tabular-nums;
   font-weight: 650;
 }
+table.data .vin-link,
+table.live-sheet .col-vin,
+table.live-sheet .col-vin .vin-link,
+.badge.info {
+  font-family: "Atkinson Hyperlegible", "Segoe UI", Arial, sans-serif !important;
+  font-feature-settings: "zero" 0, "calt" 0, "liga" 0 !important;
+  font-variant-ligatures: none !important;
+  font-variant-numeric: lining-nums tabular-nums !important;
+}
 table.data .vin-link {
   color: var(--blue);
-  font-family: Consolas, "Segoe UI", monospace;
-  font-weight: 600;
-  font-feature-settings: normal;
-  font-variant-ligatures: none;
-  letter-spacing: 0.04em;
+  font-weight: 700;
+  letter-spacing: 0.03em;
   cursor: pointer;
   background: none;
   border: 0;
   padding: 0;
-  font-size: 0.82rem;
+  font-size: 0.95rem;
 }
 table.data .vin-link:hover { text-decoration: underline; }
 .checkbox { width: 14px; height: 14px; accent-color: var(--red); }
@@ -1553,8 +1559,8 @@ select.cell-edit { cursor: pointer; }
   background: none;
   padding: 0;
   font: inherit;
-  font-family: Consolas, "Segoe UI", monospace;
-  font-feature-settings: normal;
+  font-family: "Atkinson Hyperlegible", "Segoe UI", Arial, sans-serif;
+  font-feature-settings: "zero" 0, "calt" 0;
   font-variant-ligatures: none;
   font-weight: 800;
   color: var(--navy);
@@ -1591,8 +1597,8 @@ table.live-sheet tr.selected td.col-num { box-shadow: inset 4px 0 0 var(--red) !
   padding: 4px 0 8px;
 }
 .asg-vin {
-  font-family: Consolas, "Segoe UI", monospace;
-  font-feature-settings: normal;
+  font-family: "Atkinson Hyperlegible", "Segoe UI", Arial, sans-serif;
+  font-feature-settings: "zero" 0, "calt" 0;
   font-variant-ligatures: none;
   font-weight: 800;
   font-size: 0.82rem;
@@ -1900,11 +1906,11 @@ table.live-sheet .col-vin {
   width: var(--live-col-vin);
   min-width: var(--live-col-vin);
   max-width: 280px;
-  font-family: Consolas, "Segoe UI", monospace;
-  font-feature-settings: normal;
+  font-family: "Atkinson Hyperlegible", "Segoe UI", Arial, sans-serif;
+  font-feature-settings: "zero" 0, "calt" 0;
   font-variant-ligatures: none;
-  font-size: 0.82rem;
-  letter-spacing: 0.04em;
+  font-size: 0.95rem;
+  letter-spacing: 0.03em;
   white-space: normal;
 }
 .raw-changed {
