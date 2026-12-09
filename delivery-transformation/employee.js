@@ -149,6 +149,35 @@
     return `<span class="guest-timer ${c.due ? 'is-due' : ''}" data-guest-timer="${esc(at)}" title="${esc(when)}">${esc(c.text)}</span>`;
   }
 
+  function appointmentCellHtml(r) {
+    if (!isGuestYes(r)) return '—';
+    const timer = guestTimerHtml(r.ops);
+    if (!canManageAppointments()) return timer;
+    const parts = splitLocalAt((r.ops && r.ops.guestCollectAt) || '');
+    const note = (r.ops && r.ops.guestCollectNote) || '';
+    return `<div class="sched-appt">${timer}<form class="appt-form sched-appt-form" data-vin="${esc(r.vin)}">
+      <input type="date" name="date" required value="${esc(parts.date)}" aria-label="Appointment date" />
+      <input type="time" name="time" required value="${esc(parts.time)}" aria-label="Appointment time" />
+      <input type="text" name="note" value="${esc(note)}" placeholder="Note" aria-label="Appointment note" />
+      <button type="submit" class="btn">Save</button>
+    </form></div>`;
+  }
+
+  function bindScheduleAppointments(root) {
+    if (!root) return;
+    $$('.sched-appt-form', root).forEach((form) => {
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        saveAppointment(form).catch((err) => alert(err.message || 'Could not save appointment'));
+      });
+    });
+  }
+
+  function appointmentBeingEdited(root) {
+    const active = document.activeElement;
+    return !!(active && root && root.contains(active) && active.closest && active.closest('.sched-appt-form'));
+  }
+
   function tickGuestTimers() {
     $$('[data-guest-timer]').forEach((el) => {
       const at = el.getAttribute('data-guest-timer');
@@ -388,6 +417,15 @@
       e.stopPropagation();
       openChoiceReassign(btn);
     });
+  }
+
+  function rawChangeNote(ops) {
+    const label = String((ops && ops.rawChangeLabel) || '').trim();
+    if (!label) return '';
+    const by = String((ops && ops.rawChangedBy) || '').trim();
+    const at = String((ops && ops.rawChangedAt) || '').replace('T', ' ').slice(0, 16);
+    const tip = ['Changed from Sales Raw', by, at].filter(Boolean).join(' · ');
+    return `<div class="raw-changed" title="${esc(tip)}">${esc(label)}</div>`;
   }
 
   /** Coordinator printed with another company than the الناقل Hanouf / Rasha set — "from ← to" under the cell. */
@@ -1584,7 +1622,7 @@
     const table = $('#live-table');
     const active = document.activeElement;
     // Never wipe mid-edit: keep typing / pending drafts on screen
-    if (silent && active && active.classList && active.classList.contains('cell-edit') && table.contains(active)) return;
+    if (silent && table && ((active && active.classList && active.classList.contains('cell-edit') && table.contains(active)) || appointmentBeingEdited(table))) return;
 
     const rowKey = (r) => (r && (r.id || r.vin)) || '';
     const cell = (r, field, type) => (r.canEdit && (field !== 'carrier' || canAssignCarrier())
@@ -1600,7 +1638,7 @@
       },
       { key: 'employee', label: 'Employee', html: (r) => `<b>${esc(na(r.ops.assignedEmployeeName))}</b>` },
       { key: 'status', label: 'Status', html: (r) => cell(r, 'opsStatus', 'status') },
-      { key: 'vin', label: 'VIN', html: (r) => `<button type="button" class="vin-link" data-vin="${esc(rowKey(r))}">${esc(r.vin)}</button>${r.ops && r.ops.replacementOf ? `<div class="hint">Replacement for ${esc(r.ops.replacementOf)} removed</div>` : ''}` },
+      { key: 'vin', label: 'VIN', html: (r) => `<button type="button" class="vin-link" data-vin="${esc(rowKey(r))}">${esc(r.vin)}</button>${r.ops && r.ops.replacementOf ? `<div class="hint">Replacement for ${esc(r.ops.replacementOf)} removed</div>` : ''}${rawChangeNote(r.ops)}` },
       { key: 'proforma', label: 'Proforma', html: (r) => esc(na(r.raw.proformaDate)) },
       { key: 'order', label: 'Order', html: (r) => esc(na(r.raw.salesOrder)) },
       { key: 'product', label: 'Product', html: (r) => esc(na(r.raw.product)) },
@@ -1608,7 +1646,7 @@
       { key: 'salestype', label: 'Sales Type', html: (r) => esc(na(r.raw.salesType)) },
       { key: 'sa', label: 'S/A', html: (r) => esc(na(r.raw.salesAdvisor)) },
       { key: 'guest', label: 'Guest Exp', html: (r) => cell(r, 'guestCenter', 'yn') },
-      { key: 'appt', label: 'Appointment', html: (r) => (isGuestYes(r) ? guestTimerHtml(r.ops) : '—') },
+      { key: 'appt', label: 'Appointment', html: (r) => appointmentCellHtml(r) },
       { key: 'gt', label: 'GT Loc', html: (r) => esc(na(r.raw.gtLocation)) },
       { key: 'veh', label: 'Veh Loc', html: (r) => esc(na(r.raw.vehicleLocation)) },
       { key: 'guestsent', label: 'إرسال الضيف', html: (r) => cell(r, 'guestSentDate', 'date') },
@@ -1644,6 +1682,7 @@
         || `<tr><td colspan="${cols.length}">${state.liveOnlySelected ? 'None of the selected VINs match these filters.' : 'No VINs on the Live Sheet yet.'}</td></tr>`}</tbody>`;
     $$('.vin-link', table).forEach((b) => b.addEventListener('dblclick', () => openVin(b.dataset.vin)));
     bindEditableCells(table);
+    bindScheduleAppointments(table);
     bindSelChecks(table, shown);
     afterLiveRender(null);
   }
@@ -2326,7 +2365,7 @@
       ['GT Loc', (r) => esc(na(r.raw.gtLocation))],
       ['Veh Loc', (r) => esc(na(r.raw.vehicleLocation))],
       ['Guest Exp', (r) => editableControl(r.vin, 'guestCenter', 'yn', r.ops.guestCenter)],
-      ['Appointment', (r) => (isGuestYes(r) ? guestTimerHtml(r.ops) : '—')],
+      ['Appointment', (r) => appointmentCellHtml(r)],
       ['Status', (r) => editableControl(r.vin, 'opsStatus', 'status', r.ops.opsStatus)],
       ['إرسال الضيف', (r) => editableControl(r.vin, 'guestSentDate', 'date', r.ops.guestSentDate)],
       ['استلام التواقيع', (r) => editableControl(r.vin, 'signatureReceivedDate', 'date', r.ops.signatureReceivedDate)],
@@ -2396,8 +2435,10 @@
     state.liveRevFilter = myKey;
     const table = $('#my-table');
     const active = document.activeElement;
-    if (silent && table && active && table.contains(active) && active.classList
-      && (active.classList.contains('cell-edit') || active.classList.contains('live-cf'))) {
+    if (silent && table && active && table.contains(active) && (
+      (active.classList && (active.classList.contains('cell-edit') || active.classList.contains('live-cf')))
+      || appointmentBeingEdited(table)
+    )) {
       return;
     }
     const w = myWorkload(data.rows || []);
@@ -2420,7 +2461,7 @@
       },
       { key: 'employee', label: 'Employee', html: (r) => `<b>${esc(na(r.ops.assignedEmployeeName))}</b>` },
       { key: 'status', label: 'Status', html: (r) => (r.canEdit ? editableControl(r.vin, 'opsStatus', 'status', r.ops.opsStatus) : readOnlyValue('status', r.ops.opsStatus)) },
-      { key: 'vin', label: 'VIN', html: (r) => `<button type="button" class="vin-link" data-vin="${esc(r.vin)}">${esc(r.vin)}</button>${r.ops && r.ops.replacementOf ? `<div class="hint">Replacement for ${esc(r.ops.replacementOf)} removed</div>` : ''}` },
+      { key: 'vin', label: 'VIN', html: (r) => `<button type="button" class="vin-link" data-vin="${esc(r.vin)}">${esc(r.vin)}</button>${r.ops && r.ops.replacementOf ? `<div class="hint">Replacement for ${esc(r.ops.replacementOf)} removed</div>` : ''}${rawChangeNote(r.ops)}` },
       { key: 'proforma', label: 'Proforma', html: (r) => esc(na(r.raw.proformaDate)) },
       { key: 'order', label: 'Order', html: (r) => esc(na(r.raw.salesOrder)) },
       { key: 'product', label: 'Product', html: (r) => esc(na(r.raw.product)) },
@@ -2428,7 +2469,7 @@
       { key: 'salestype', label: 'Sales Type', html: (r) => esc(na(r.raw.salesType)) },
       { key: 'sa', label: 'S/A', html: (r) => esc(na(r.raw.salesAdvisor)) },
       { key: 'guest', label: 'Guest Exp', html: (r) => (r.canEdit ? editableControl(r.vin, 'guestCenter', 'yn', r.ops.guestCenter) : readOnlyValue('yn', r.ops.guestCenter)) },
-      { key: 'appt', label: 'Appointment', html: (r) => (isGuestYes(r) ? guestTimerHtml(r.ops) : '—') },
+      { key: 'appt', label: 'Appointment', html: (r) => appointmentCellHtml(r) },
       { key: 'gt', label: 'GT Loc', html: (r) => esc(na(r.raw.gtLocation)) },
       { key: 'veh', label: 'Veh Loc', html: (r) => esc(na(r.raw.vehicleLocation)) },
       { key: 'guestsent', label: 'إرسال الضيف', html: (r) => (r.canEdit ? editableControl(r.vin, 'guestSentDate', 'date', r.ops.guestSentDate) : readOnlyValue('date', r.ops.guestSentDate)) },
@@ -2459,6 +2500,7 @@
         || `<tr><td colspan="${cols.length}">${empty}</td></tr>`}</tbody>`;
     $$('.vin-link', table).forEach((b) => b.addEventListener('dblclick', () => openVin(b.dataset.vin)));
     bindEditableCells(table);
+    bindScheduleAppointments(table);
     bindSelChecks(table, w.rows);
     $('#my-pager').innerHTML = `<span>${w.assigned} VIN(s) · all on this page</span>`;
     renderSelBars();
@@ -2553,11 +2595,14 @@
         method: 'POST',
         json: { date, time, note },
       });
-      await loadAppointments();
+      if (state.view === 'my' || state.view === 'mine') await loadMy();
+      else if (state.view === 'live') await loadLiveSheet();
+      else await loadAppointments();
+      loadAppointmentBadge().catch(() => {});
     } finally {
       if (btn) {
         btn.disabled = false;
-        btn.textContent = 'Save appointment';
+        btn.textContent = form.classList.contains('sched-appt-form') ? 'Save' : 'Save appointment';
       }
     }
   }
@@ -2596,6 +2641,7 @@
         <div class="card">
           <h2>Vehicle information</h2>
           <p class="hint">Raw Data (read-only)</p>
+          ${rawChangeNote(v.ops)}
           ${[
             ['Proforma Date', v.raw.proformaDate], ['Sales Order', v.raw.salesOrder],
             ...(showCustomerFields() ? [

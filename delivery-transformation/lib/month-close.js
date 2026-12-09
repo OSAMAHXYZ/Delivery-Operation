@@ -73,6 +73,8 @@ function rollSheetMonths(store) {
     if (!v.ops) v.ops = {};
     const fromProforma = proformaMonth(v);
     const kept = String(v.ops.keptOnMonth || '');
+    // Already locked on this month: leave the saved VIN as it is.
+    if (/^\d{4}-\d{2}$/.test(kept) && String(v.ops.sheetMonth || '') === kept) return;
     // Brought forward from last month, then the status changed: stay on that month.
     if (isStayStatus(v.ops.opsStatus) && /^\d{4}-\d{2}$/.test(kept)) {
       if (String(v.ops.sheetMonth || '') !== kept) {

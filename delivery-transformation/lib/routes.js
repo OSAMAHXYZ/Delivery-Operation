@@ -1684,18 +1684,54 @@ function createDeliveryTransformationRouter(opts = {}) {
     return store.allVehicles().filter((v) => normVin(v && v.vin) === key);
   }
 
-  function applyImportedRaw(v, incoming, now) {
+  const RAW_LABELS = {
+    date: 'Date',
+    proformaDate: 'Proforma',
+    invoiceDate: 'Invoice',
+    salesOrder: 'Order',
+    product: 'Product',
+    salesType: 'Sales Type',
+    invoiceOwner: 'Invoice Owner',
+    userName: 'Customer',
+    salesAdvisor: 'S/A',
+    phone: 'Phone',
+    gtLocation: 'GT Location',
+    vehicleLocation: 'Vehicle Location',
+    pic: 'PIC',
+    leadTime: 'Lead Time',
+  };
+
+  /** A new Sales Raw value replaces the saved one. A blank cell does not clear it. */
+  function applyImportedRaw(v, incoming, now, userName) {
     if (!v.raw) v.raw = { ...emptyRaw(), vin: v.vin };
-    let changed = false;
+    if (!v.ops) v.ops = { ...emptyOps() };
+    const changes = [];
     Object.entries(incoming || {}).forEach(([k, val]) => {
-      if (val === '' || val == null) return;
-      if (String(v.raw[k] || '').trim()) return;
-      v.raw[k] = val;
-      changed = true;
+      if (!k || k === 'vin' || val === '' || val == null) return;
+      const next = String(val).trim();
+      if (!next) return;
+      const prev = String(v.raw[k] || '').trim();
+      if (prev === next) return;
+      v.raw[k] = next;
+      changes.push({ field: k, from: prev, to: next });
     });
     v.raw.vin = v.vin;
-    if (changed) v.rawUpdatedAt = now;
-    return changed;
+    if (!changes.length) return false;
+    const label = changes.map((c) => `${RAW_LABELS[c.field] || c.field}: ${c.from || '—'} → ${c.to}`).join(' · ');
+    v.rawUpdatedAt = now;
+    v.ops.rawChangeLabel = label;
+    v.ops.rawChangedAt = now;
+    v.ops.rawChangedBy = userName || v.ops.rawChangedBy || '';
+    v.ops.updatedAt = now;
+    v.ops.updatedBy = userName || v.ops.updatedBy || '';
+    store.pushAudit({
+      vin: v.vin,
+      user: userName || '',
+      action: 'sales_raw_changed',
+      oldValue: changes.map((c) => `${c.field}=${c.from || '—'}`).join(' | ').slice(0, 500),
+      newValue: changes.map((c) => `${c.field}=${c.to}`).join(' | ').slice(0, 500),
+    });
+    return true;
   }
 
   function clearImportedColumns(v, now, userName) {
@@ -2086,7 +2122,7 @@ function createDeliveryTransformationRouter(opts = {}) {
         if (cancelled && nextCustomer && previousCustomer !== nextCustomer) {
           const other = findOtherSale(vin, item.raw);
           if (other) {
-            if (applyImportedRaw(other, item.raw, now)) {
+            if (applyImportedRaw(other, item.raw, now, req.dtUser.name)) {
               store.upsertVehicle(other.storeKey || other.vin, other);
               summary.updated += 1;
             }
@@ -2178,18 +2214,7 @@ function createDeliveryTransformationRouter(opts = {}) {
         if (canAssign) summary.skippedOnSystem += 1;
         if (isToday) summary.todayOnSystem += 1;
         summary.matched += 1;
-        let changed = false;
-        const refreshLocation = ['hanouf', 'rasha'].includes(String(req.dtUser.userId || req.dtUser.id || '').toLowerCase());
-        Object.entries(item.raw).forEach(([k, val]) => {
-          if (val === '' || val == null) return;
-          const refresh = refreshLocation && (k === 'vehicleLocation' || k === 'gtLocation');
-          if (!refresh && String(v.raw[k] || '').trim()) return;
-          if (String(v.raw[k] || '') === String(val)) return;
-          v.raw[k] = val;
-          changed = true;
-        });
-        if (changed) {
-          v.rawUpdatedAt = now;
+        if (applyImportedRaw(v, item.raw, now, req.dtUser.name)) {
           store.upsertVehicle(v.storeKey || v.vin, v);
           summary.updated += 1;
         }
@@ -2920,6 +2945,13 @@ function createDeliveryTransformationRouter(opts = {}) {
       const nowIso = new Date().toISOString();
       setOps('opsStatus', s);
       if (s && s !== prevStatus) {
+        const filed = String(v.ops.sheetMonth || '');
+        const proforma = String((v.raw && (v.raw.proformaDate || v.raw.date)) || '').slice(0, 7);
+        const from = String(v.ops.sheetMonthFrom || '');
+        const brought = (/^\d{4}-\d{2}$/.test(proforma) && proforma < filed)
+          || (/^\d{4}-\d{2}$/.test(from) && from < filed)
+          || /^\d{4}-\d{2}$/.test(String(v.ops.keptOnMonth || ''));
+        if (brought && /^\d{4}-\d{2}$/.test(filed)) v.ops.keptOnMonth = filed;
         scheduleEngine.recordStatusTransition(v.ops, prevStatus, s, nowIso, req.dtUser.name);
       }
     }
