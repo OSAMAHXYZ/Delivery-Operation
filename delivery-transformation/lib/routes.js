@@ -303,17 +303,10 @@ function createDeliveryTransformationRouter(opts = {}) {
     if (!v.ops) v.ops = emptyOps();
     const current = String(v.ops.carrier || '').trim();
     if (!current || current === next) return false;
-    const original = String(v.ops.carrierChangedFrom || '').trim() || current;
     v.ops.carrier = next;
-    if (original === next) {
-      v.ops.carrierChangedFrom = '';
-      v.ops.carrierChangedBy = '';
-      v.ops.carrierChangedAt = '';
-    } else {
-      v.ops.carrierChangedFrom = original;
-      v.ops.carrierChangedBy = userName;
-      v.ops.carrierChangedAt = now;
-    }
+    v.ops.carrierChangedFrom = current;
+    v.ops.carrierChangedBy = userName;
+    v.ops.carrierChangedAt = now;
     v.ops.updatedAt = now;
     v.ops.updatedBy = userName;
     store.pushAudit({
@@ -2979,10 +2972,10 @@ function createDeliveryTransformationRouter(opts = {}) {
       if (!nextCarrier && existingCarrier) nextCarrier = existingCarrier;
       const before = changes.length;
       setOps('carrier', nextCarrier);
-      if (changes.length > before) {
-        v.ops.carrierChangedFrom = '';
-        v.ops.carrierChangedBy = '';
-        v.ops.carrierChangedAt = '';
+      if (changes.length > before && existingCarrier && existingCarrier !== nextCarrier) {
+        v.ops.carrierChangedFrom = existingCarrier;
+        v.ops.carrierChangedBy = req.dtUser.name;
+        v.ops.carrierChangedAt = new Date().toISOString();
       }
     }
     if (Object.prototype.hasOwnProperty.call(body, 'guestCenter')) {

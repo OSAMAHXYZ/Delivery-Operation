@@ -436,7 +436,7 @@
     const by = String((ops && ops.carrierChangedBy) || '').trim();
     const at = String((ops && ops.carrierChangedAt) || '').replace('T', ' ').slice(0, 16);
     const tip = ['غيّره المنسق', by, at].filter(Boolean).join(' · ');
-    return `<div class="carrier-changed" dir="rtl" title="${esc(tip)}">تغيّر من ${esc(from)} ← ${esc(to || '—')}</div>`;
+    return `<div class="carrier-changed" dir="rtl" title="${esc(tip)}">تم تغييره من ${esc(from)} الى ${esc(to || '—')}</div>`;
   }
 
   function readOnlyValue(type, value) {

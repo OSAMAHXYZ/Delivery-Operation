@@ -276,7 +276,7 @@
     const from = String((ops && ops.carrierChangedFrom) || '').trim();
     const to = String((ops && ops.carrier) || '').trim();
     if (!from || from === to) return '';
-    return `<span class="co-changed" title="غيّره المنسق">تغيّر من ${esc(from)} ← ${esc(to)}</span>`;
+    return `<span class="co-changed" title="تم تغيير الناقل">تم تغييره من ${esc(from)} الى ${esc(to)}</span>`;
   }
 
   function fleetCard(r) {
@@ -913,7 +913,7 @@ Average: ${avg == null ? '—' : avg + ' days'}">
     hint.classList.remove('is-missing');
     hint.classList.toggle('is-changed', Boolean(original && original !== assigned));
     if (original && original !== assigned) {
-      hint.textContent = `✓ تم تغيير الناقل في Live Sheet: ${original} ← ${assigned}`;
+      hint.textContent = `تم تغييره من ${original} الى ${assigned}`;
     } else if (chosen && chosen !== assigned) {
       hint.textContent = `سيتم تغيير الناقل في Live Sheet: ${assigned} ← ${chosen}`;
     } else {
@@ -972,7 +972,7 @@ Average: ${avg == null ? '—' : avg + ' days'}">
     sheetFp = '';
     renderCompanyLockHint();
     if (changed.length) {
-      setPrintStatus(`تم تحديث الناقل في Live Sheet: ${changed.map((c) => `${c.from} ← ${c.to}`).filter((s, i, a) => a.indexOf(s) === i).join(' · ')}`, 'ok');
+      setPrintStatus(`تم تغييره من ${changed.map((c) => c.from).filter((s, i, a) => a.indexOf(s) === i).join(' · ')} الى ${changed.map((c) => c.to).filter((s, i, a) => a.indexOf(s) === i).join(' · ')}`, 'ok');
     }
   }
 
