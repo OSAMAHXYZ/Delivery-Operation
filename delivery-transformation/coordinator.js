@@ -1,6 +1,21 @@
 /* Delivery Transformation coordinator — Live Sheet + Delivery_pdf print */
 (() => {
-  const { api, esc, na, getToken, getUser, setSession, clearSession, useSessionScope, migrateLegacySession } = window.DTX;
+  const { api: dtxApi, esc, na, getToken, getUser, setSession, clearSession, useSessionScope, migrateLegacySession } = window.DTX;
+  async function api(path, opts) {
+    try {
+      return await dtxApi(path, opts);
+    } catch (err) {
+      const msg = String((err && err.message) || '');
+      const loginAttempt = String(path || '').includes('/auth/login');
+      if (!loginAttempt && /session expired/i.test(msg)) {
+        throw new Error('انتهت الجلسة، يرجى تسجيل الدخول مجدداً');
+      }
+      if (/failed to fetch|networkerror|load failed|network request failed/i.test(msg) || (err && err.name === 'TypeError')) {
+        throw new Error('تعذّر الاتصال بالخادم');
+      }
+      throw err;
+    }
+  }
   useSessionScope('coordinator');
   migrateLegacySession((u) => u.role === 'coordinator' || u.canCoordinate);
 
@@ -41,8 +56,10 @@
   let vinCarrier = {};
   let lastLock = '';
   let editingPrintId = '';
+  let minVisibleCars = 1;
   let printedMemos = [];
   let printedMemoQuery = '';
+  const printedMemoCompanies = new Set();
   const fieldEls = {};
 
   function showView(name) {
@@ -121,19 +138,45 @@
   }
 
   function logout() {
+    if (!window.confirm('هل تريد تسجيل الخروج؟')) return;
     api('/auth/logout', { method: 'POST' }).catch(() => {});
     clearSession();
     location.reload();
   }
 
+  function setLoginFieldErr(id, msg) {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = msg || '';
+  }
+
   async function login() {
     const status = $('loginStatus');
+    const btn = $('btnLogin');
     status.textContent = '';
     status.className = 'ws-toast';
+    setLoginFieldErr('loginUserErr', '');
+    setLoginFieldErr('loginPassErr', '');
+    const username = $('loginUser').value;
+    const password = $('loginPass').value;
+    if (!username) {
+      setLoginFieldErr('loginUserErr', 'اختر اسمك');
+      $('loginUser').focus();
+      return;
+    }
+    if (!String(password || '').trim()) {
+      setLoginFieldErr('loginPassErr', 'أدخل كلمة المرور');
+      $('loginPass').focus();
+      return;
+    }
+    const prevLabel = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'جارٍ الدخول…';
+    btn.setAttribute('aria-busy', 'true');
     try {
       const data = await api('/auth/login', {
         method: 'POST',
-        json: { username: $('loginUser').value, password: $('loginPass').value },
+        json: { username, password },
       });
       if (data.user.role !== 'coordinator' && !data.user.canCoordinate) {
         status.className = 'ws-toast err';
@@ -143,8 +186,15 @@
       setSession(data.token, data.user);
       enterApp(data.user);
     } catch (err) {
+      const msg = String((err && err.message) || '');
       status.className = 'ws-toast err';
-      status.textContent = err.message || 'فشل الدخول';
+      status.textContent = /تعذّر الاتصال/.test(msg)
+        ? msg
+        : 'اسم المستخدم أو كلمة المرور غير صحيحة';
+    } finally {
+      btn.disabled = false;
+      btn.textContent = prevLabel;
+      btn.removeAttribute('aria-busy');
     }
   }
 
@@ -156,7 +206,24 @@
     let savedTab = 'fleet';
     try { savedTab = sessionStorage.getItem('dt_co_view') || 'fleet'; } catch (_) { /* ignore */ }
     setViewTab(savedTab);
+    const perf = $('coPerfSection');
+    if (perf) perf.classList.remove('hidden');
+    loadCompanyPerformance().catch(() => {
+      const meta = $('coPerfMeta');
+      if (meta) meta.textContent = 'تعذّر تحميل أداء الشركات';
+    });
     loadWorkspace().catch((e) => alert(e.message));
+    openDeepLink();
+  }
+
+  function openDeepLink() {
+    const params = new URLSearchParams(location.search);
+    const view = params.get('view');
+    const printId = params.get('print');
+    if (!view && !printId) return;
+    history.replaceState(null, '', location.pathname);
+    if (view === 'prints' || printId) setViewTab('prints');
+    if (printId) openPrintedMemo(printId).catch((e) => alert(e.message));
   }
 
   function setViewTab(tab) {
@@ -220,14 +287,85 @@
     renderPrintedMemos();
   }
 
+  /** Saudi calendar day of a print stamp, e.g. "2026-12-10". */
+  function printDay(at) {
+    const s = String(at || '').trim();
+    if (!s) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s) || /\+03:00$/.test(s)) return s.slice(0, 10);
+    const d = new Date(s);
+    if (Number.isNaN(d.getTime())) return s.slice(0, 10);
+    return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' });
+  }
+
+  function saudiDayOffset(days) {
+    const d = new Date(Date.now() + days * 86400000);
+    return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' });
+  }
+
+  function memoDateRange() {
+    let from = String(($('printedMemoFrom') && $('printedMemoFrom').value) || '');
+    let to = String(($('printedMemoTo') && $('printedMemoTo').value) || '');
+    if (from && to && from > to) [from, to] = [to, from];
+    return { from, to };
+  }
+
+  function syncMemoQuickButtons() {
+    const { from, to } = memoDateRange();
+    const today = saudiDayOffset(0);
+    const yesterday = saudiDayOffset(-1);
+    const active = !from && !to ? 'clear'
+      : from === today && to === today ? 'today'
+        : from === yesterday && to === yesterday ? 'yesterday'
+          : from === saudiDayOffset(-6) && to === today ? 'week' : '';
+    document.querySelectorAll('[data-memo-range]').forEach((b) => b.classList.toggle('is-on', b.dataset.memoRange === active));
+  }
+
+  function compactVin(s) {
+    return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  }
+
+  function markVin(vin, cq) {
+    const v = String(vin || '');
+    const at = cq && cq.length >= 3 ? v.toUpperCase().indexOf(cq) : -1;
+    if (at < 0) return esc(v);
+    return `${esc(v.slice(0, at))}<mark>${esc(v.slice(at, at + cq.length))}</mark>${esc(v.slice(at + cq.length))}`;
+  }
+
+  function renderPrintedMemoCompanies(companyKey, list) {
+    const host = $('printedMemoCompanies');
+    if (!host) return;
+    const counts = new Map();
+    printedMemoCompanies.forEach((name) => counts.set(name, 0));
+    list.forEach((p) => counts.set(companyKey(p), (counts.get(companyKey(p)) || 0) + 1));
+    const names = [...counts.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]), 'ar'));
+    host.innerHTML = `<button type="button" class="co-company-chip${printedMemoCompanies.size ? '' : ' is-on'}" data-memo-company-all>كل الشركات <b>${list.length}</b></button>${names.map(([name, n]) => {
+      const on = printedMemoCompanies.has(name);
+      return `<button type="button" class="co-company-chip${on ? ' is-on' : ''}" data-memo-company="${esc(name)}" aria-pressed="${on}">${esc(name)} <b>${n}</b></button>`;
+    }).join('')}`;
+  }
+
   function renderPrintedMemos() {
     const host = $('printedMemoBody');
     if (!host) return;
     const q = printedMemoQuery.trim().toLowerCase();
+    const cq = compactVin(q);
+    const companyKey = (p) => String((p && p.company) || '').trim() || '—';
+    const range = memoDateRange();
+    const inRange = (p) => {
+      const day = printDay(p.at);
+      if (range.from && (!day || day < range.from)) return false;
+      if (range.to && (!day || day > range.to)) return false;
+      return true;
+    };
+    renderPrintedMemoCompanies(companyKey, printedMemos.filter(inRange));
+    syncMemoQuickButtons();
     const rows = printedMemos.filter((p) => {
+      if (!inRange(p)) return false;
+      if (printedMemoCompanies.size && !printedMemoCompanies.has(companyKey(p))) return false;
       if (!q) return true;
-      const vins = (p.vins || []).map((v) => v.vin || v).join(' ');
-      return [p.invoiceNumber, p.company, p.city, p.printedBy, p.editedBy, p.kind, vins, printKindAr(p)].join(' ').toLowerCase().includes(q);
+      const vinList = (p.vins || []).map((v) => v.vin || v);
+      if (cq.length >= 3 && vinList.some((v) => compactVin(v).includes(cq))) return true;
+      return [p.invoiceNumber, p.company, p.city, p.printedBy, p.editedBy, p.kind, vinList.join(' '), printKindAr(p)].join(' ').toLowerCase().includes(q);
     });
     if ($('printedMemoCount')) $('printedMemoCount').textContent = `${rows.length} مذكرة`;
     if (!printedMemos.length) {
@@ -235,11 +373,13 @@
       return;
     }
     if (!rows.length) {
-      host.innerHTML = `<tr><td colspan="9">لا نتائج لـ “${esc(printedMemoQuery)}”</td></tr>`;
+      host.innerHTML = printedMemoQuery.trim()
+        ? `<tr><td colspan="9">لا نتائج لـ “${esc(printedMemoQuery)}”</td></tr>`
+        : '<tr><td colspan="9">لا مذكرات بهذه التصفية</td></tr>';
       return;
     }
     host.innerHTML = rows.map((p) => {
-      const vins = (p.vins || []).map((v) => v.vin || v).filter(Boolean).join(' · ') || '—';
+      const vins = (p.vins || []).map((v) => markVin(v.vin || v, cq)).filter(Boolean).join(' · ') || '—';
       const edited = !!p.editedFrom;
       const old = !!p.supersededBy && !edited;
       const who = edited ? (p.editedBy || p.printedBy || '—') : (p.printedBy || '—');
@@ -250,7 +390,7 @@
         <td>${esc(printKindAr(p))}</td>
         <td>${esc(p.company || '—')}</td>
         <td>${esc(p.city || '—')}</td>
-        <td class="vin-ltr">${esc(vins)}</td>
+        <td class="vin-ltr">${vins}</td>
         <td>${esc(who)}</td>
         <td><button type="button" class="btn-ghost" data-edit-print="${esc(p.id)}">تعديل عاجل</button></td>
       </tr>`;
@@ -285,14 +425,14 @@
     const loc = r.raw.vehicleLocation || r.raw.gtLocation || '';
     const city = (r.ops && r.ops.transferCity) || '';
     const changed = carrierChangeBadge(r.ops);
+    const pay = type ? `<span class="fc-pay">${esc(type)}</span>` : '';
     return `<button type="button" class="fleet-card fleet-card--actionable${changed ? ' fleet-card--changed' : ''}" data-vin="${esc(r.vin)}" data-product="${esc(product)}" data-company="${esc(carrierOf(r))}" data-type="${esc(type)}" data-order="${esc(r.raw.salesOrder || '')}" data-customer="${esc(r.raw.userName || '')}" data-phone="${esc(r.raw.phone || '')}" data-city="${esc(city)}">
-      <div class="fc-body">
-        <div class="fc-vin">${esc(r.vin)}</div>
-        <div class="fc-product">${esc(product)}</div>
-        <div class="fc-meta">${[r.raw.salesOrder ? `طلب ${r.raw.salesOrder}` : '', city ? `📍 ${city}` : loc].filter(Boolean).map(esc).join(' · ') || '—'}</div>
-        ${changed}
-        ${type ? `<span class="fc-badge">${esc(type)}</span>` : ''}
-      </div>
+      <span class="fc-product">${esc(product)}</span>
+      <span class="fc-vin">${esc(r.vin)}<i class="fc-print" aria-hidden="true">🖨</i></span>
+      <span class="fc-order">${r.raw.salesOrder ? `طلب ${esc(r.raw.salesOrder)}` : '—'}</span>
+      <span class="fc-city">${esc(city || loc || '—')}</span>
+      ${pay}
+      ${changed}
     </button>`;
   }
 
@@ -390,12 +530,15 @@
     const assigned = rows.filter((r) => carrierOf(r));
     const groups = groupByCarrier(assigned);
     const changed = assigned.filter((r) => carrierChangeBadge(r.ops)).length;
+    const unassigned = rows.length - assigned.length;
+    const synced = esc(syncTime(live.at));
+    if ($('wsSyncClock')) $('wsSyncClock').textContent = synced ? `آخر مزامنة ${synced}` : '';
     $('wsStats').innerHTML = `
-      <div class="ws-stat ws-stat--avail"><span>سيارات معيّنة</span><b>${assigned.length}</b></div>
-      <div class="ws-stat ws-stat--stock"><span>شركات النقل</span><b>${groups.length}</b></div>
-      <div class="ws-stat ws-stat--warn"><span>غيّرها المنسق</span><b>${changed}</b></div>
-      <div class="ws-stat ws-stat--muted"><span>بدون ناقل</span><b>${rows.length - assigned.length}</b></div>
-      <div class="ws-stat"><span>آخر مزامنة</span><b class="ws-stat-time">${esc(syncTime(live.at))}</b></div>`;
+      <div class="ws-stat ws-stat--avail"><i class="ws-stat-ico" aria-hidden="true">🚗</i><span>سيارات معيّنة</span><b>${assigned.length}</b></div>
+      <div class="ws-stat ws-stat--stock"><i class="ws-stat-ico" aria-hidden="true">🚚</i><span>شركات النقل</span><b>${groups.length}</b></div>
+      <div class="ws-stat ws-stat--warn"><i class="ws-stat-ico" aria-hidden="true">✎</i><span>غيّرها المنسق</span><b>${changed}</b></div>
+      <div class="ws-stat ws-stat--muted${unassigned > 0 ? ' is-alert' : ''}"><i class="ws-stat-ico" aria-hidden="true">!</i><span>بدون ناقل</span><b>${unassigned}</b></div>
+      <div class="ws-stat"><i class="ws-stat-ico" aria-hidden="true">⏱</i><span>آخر مزامنة</span><b class="ws-stat-time">${synced}</b></div>`;
     if ($('tabFleetCount')) $('tabFleetCount').textContent = String(assigned.length);
     const fp = JSON.stringify(assigned.map((r) => [
       r.vin, carrierOf(r), r.ops.carrierChangedFrom || '', r.ops.transferCity || '',
@@ -431,7 +574,7 @@
     }
     if (data && data.unchanged) {
       const hint = $('liveSheetHint');
-      if (hint) hint.textContent = `${sheetRows.length} شاسيه · ${pushOn ? 'تحديث فوري مع employee.html' : 'يتحدّث تلقائياً'} · آخر تحديث ${syncTime(new Date().toISOString())}`;
+      if (hint) hint.textContent = `${sheetRows.length} شاسيه · ${pushOn ? 'تحديث فوري مع صفحة الموظف' : 'يتحدّث تلقائياً'} · آخر تحديث ${syncTime(new Date().toISOString())}`;
       return;
     }
     sheetRev = data.rev || '';
@@ -451,7 +594,8 @@
       }
     }
     const hint = $('liveSheetHint');
-    if (hint) hint.textContent = `${sheetRows.length} شاسيه · ${pushOn ? 'تحديث فوري مع employee.html' : 'يتحدّث تلقائياً'} · آخر تحديث ${syncTime(data.at)}`;
+    if ($('wsSyncClock') && data.at) $('wsSyncClock').textContent = `آخر مزامنة ${syncTime(data.at)}`;
+    if (hint) hint.textContent = `${sheetRows.length} شاسيه · ${pushOn ? 'تحديث فوري مع صفحة الموظف' : 'يتحدّث تلقائياً'} · آخر تحديث ${syncTime(data.at)}`;
   }
 
   function monthRange(d = new Date()) {
@@ -534,6 +678,18 @@
     };
   }
 
+  function arDaysLabel(label) {
+    const map = {
+      '0 Days': '٠ يوم',
+      '1-2 Days': '١–٢ يوم',
+      '3-4 Days': '٣–٤ أيام',
+      '5 Days': '٥ أيام',
+      '6-7 Days': '٦–٧ أيام',
+      '8+ Days': '٨ أيام فأكثر',
+    };
+    return map[label] || label;
+  }
+
   function renderCompanyPerformance(data) {
     companyPerf = data || null;
     companyPerfDebug = (data && data.debug) || [];
@@ -548,19 +704,19 @@
     const dist = (data && data.daysDist) || [];
 
     if (meta) {
-      meta.textContent = `${totals.totalUniqueVins || 0} VIN · ${totals.completedVins || 0} completed · avg ${totals.averageDaysToSales == null ? '—' : totals.averageDaysToSales} days · Hanouf sales map ${totals.hanoufSalesVinCount || 0}`;
+      meta.textContent = `${totals.totalUniqueVins || 0} VIN · ${totals.completedVins || 0} مكتمل · المتوسط ${totals.averageDaysToSales == null ? '—' : totals.averageDaysToSales} يوم · خريطة مبيعات هنوف ${totals.hanoufSalesVinCount || 0}`;
     }
 
     if (donutBody) {
       const completed = totals.completedVins || 0;
       if (!completed && !(totals.totalUniqueVins > 0)) {
-        donutBody.innerHTML = '<p class="ws-empty" style="margin:0;padding:12px">No assignments in range</p>';
+        donutBody.innerHTML = '<p class="ws-empty" style="margin:0;padding:12px">لا توجد تعيينات في هذه الفترة</p>';
       } else {
-        donutBody.innerHTML = `${coPerfDonutSvg(dist, String(completed), 'Sold')}
+        donutBody.innerHTML = `${coPerfDonutSvg(dist, String(completed), 'مباع')}
           <ul class="co-perf-legend is-scroll">${dist.map((x) => `
             <li class="co-perf-legend-hit" data-dts-bucket="${esc(x.label)}" role="button" tabindex="0">
               <i style="background:${esc(x.color)}"></i>
-              <span>${esc(x.label)}</span>
+              <span>${esc(arDaysLabel(x.label))}</span>
               <b>${esc(x.count)}</b>
               <em>${esc(x.pct)}%</em>
             </li>
@@ -581,15 +737,15 @@
         const avg = c.averageDaysToSales;
         const w = avg == null ? 0 : (avg / maxAvg) * 100;
         return `<div class="co-perf-bar" title="${esc(c.companyName)}
-Total VINs: ${c.totalUniqueVins}
-Completed: ${c.completedVins}
-Pending: ${c.pendingVins}
-Average: ${avg == null ? '—' : avg + ' days'}">
+إجمالي VIN: ${c.totalUniqueVins}
+مكتمل: ${c.completedVins}
+معلّق: ${c.pendingVins}
+المتوسط: ${avg == null ? '—' : avg + ' يوم'}">
           <span class="co-perf-bar-name">${esc(c.companyName)}</span>
           <span class="co-perf-bar-track"><i style="width:${w}%"></i></span>
           <b>${avg == null ? '—' : esc(avg)}</b>
         </div>`;
-      }).join('') || '<p class="ws-empty" style="margin:0;padding:8px">No companies</p>';
+      }).join('') || '<p class="ws-empty" style="margin:0;padding:8px">لا توجد شركات</p>';
     }
 
     tbody.innerHTML = companies.map((c) => `<tr>
@@ -598,7 +754,7 @@ Average: ${avg == null ? '—' : avg + ' days'}">
       <td class="num">${esc(c.completedVins)}</td>
       <td class="num">${esc(c.pendingVins)}</td>
       <td class="num"><b>${c.averageDaysToSales == null ? '—' : esc(c.averageDaysToSales)}</b></td>
-    </tr>`).join('') || '<tr><td colspan="5">No assignments in this date range</td></tr>';
+    </tr>`).join('') || '<tr><td colspan="5">لا توجد تعيينات في هذه الفترة</td></tr>';
   }
 
   function openDaysToSalesModal(opts = {}) {
@@ -618,13 +774,13 @@ Average: ${avg == null ? '—' : avg + ' days'}">
     const statusEl = $('dtsCoStatus');
     const qEl = $('dtsCoSearch');
     if (companyEl) {
-      companyEl.innerHTML = '<option value="">All Companies</option>'
+      companyEl.innerHTML = '<option value="">كل الشركات</option>'
         + companies.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
       companyEl.value = dtsCoState.company;
     }
     if (bucketEl) {
-      bucketEl.innerHTML = '<option value="">All</option>'
-        + buckets.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('');
+      bucketEl.innerHTML = '<option value="">الكل</option>'
+        + buckets.map((b) => `<option value="${esc(b)}">${esc(arDaysLabel(b))}</option>`).join('');
       bucketEl.value = dtsCoState.bucket;
     }
     if (statusEl) statusEl.value = dtsCoState.status;
@@ -654,10 +810,10 @@ Average: ${avg == null ? '—' : avg + ' days'}">
     const sum = summarizeDaysToSales(rows);
     if (summaryEl) {
       summaryEl.innerHTML = `
-        <div class="dts-sum-card"><span>Total Sold</span><strong>${esc(sum.totalSold)}</strong></div>
-        <div class="dts-sum-card"><span>Average Days</span><strong>${sum.averageDays == null ? '—' : esc(sum.averageDays)}</strong></div>
-        <div class="dts-sum-card"><span>Fastest Sale</span><strong>${sum.fastestSale == null ? '—' : esc(sum.fastestSale)}</strong></div>
-        <div class="dts-sum-card"><span>8+ Days</span><strong>${esc(sum.eightPlus)}</strong></div>`;
+        <div class="dts-sum-card"><span>إجمالي المباع</span><strong>${esc(sum.totalSold)}</strong></div>
+        <div class="dts-sum-card"><span>متوسط الأيام</span><strong>${sum.averageDays == null ? '—' : esc(sum.averageDays)}</strong></div>
+        <div class="dts-sum-card"><span>أسرع بيع</span><strong>${sum.fastestSale == null ? '—' : esc(sum.fastestSale)}</strong></div>
+        <div class="dts-sum-card"><span>٨ أيام فأكثر</span><strong>${esc(sum.eightPlus)}</strong></div>`;
     }
     tbody.innerHTML = rows.map((r) => `<tr>
       <td class="vin-ltr">${esc(r.vin)}</td>
@@ -665,10 +821,10 @@ Average: ${avg == null ? '—' : avg + ' days'}">
       <td>${esc(fmtDtsDate(r.assignmentDate))}</td>
       <td>${r.salesDate ? esc(fmtDtsDate(r.salesDate)) : '—'}</td>
       <td class="num">${r.daysToSales == null ? '—' : esc(r.daysToSales)}</td>
-      <td>${r.bucket ? esc(r.bucket) : '—'}</td>
-      <td>${esc(r.status === 'SOLD' ? 'Sold' : 'Pending')}</td>
-    </tr>`).join('') || '<tr><td colspan="7">No VINs match these filters</td></tr>';
-    if (foot) foot.textContent = `${rows.length} VIN(s) · Sold ${sum.totalSold} · Avg ${sum.averageDays == null ? '—' : sum.averageDays}`;
+      <td>${r.bucket ? esc(arDaysLabel(r.bucket)) : '—'}</td>
+      <td>${esc(r.status === 'SOLD' ? 'مباع' : 'معلّق')}</td>
+    </tr>`).join('') || '<tr><td colspan="7">لا توجد أرقام VIN مطابقة</td></tr>';
+    if (foot) foot.textContent = `${rows.length} VIN · مباع ${sum.totalSold} · المتوسط ${sum.averageDays == null ? '—' : sum.averageDays}`;
   }
 
   async function loadCompanyPerformance({ silent = false } = {}) {
@@ -698,22 +854,30 @@ Average: ${avg == null ? '—' : avg + ' days'}">
     return `<span class="co-printed">✓ طُبع</span>${label ? ` <span class="co-label co-label--${label === 'داخلي' ? 'internal' : 'display'}">${esc(label)}</span>` : ''}`;
   }
 
+  function statusPill(status) {
+    const s = String(status || '');
+    let kind = 'transit';
+    if (/claimed|تم التسليم/i.test(s)) kind = 'claimed';
+    else if (/جاهز|psfu|ready/i.test(s)) kind = 'ready';
+    return `<span class="co-status co-status--${kind}">${esc(s)}</span>`;
+  }
+
   /** Coordinator Live Sheet — view only (no edit controls, no print on click). */
   function renderLiveTable(list) {
     const table = $('coordLiveTable');
     const o = (r) => r.ops || {};
     const cols = [
       ['#', (_r, i) => i + 1],
-      ['Employee', (r) => `<b>${esc(na(o(r).assignedEmployeeName))}</b>`],
-      ['Status', (r) => (o(r).opsStatus ? `<span class="co-status">${esc(o(r).opsStatus)}</span>` : '—')],
+      ['الموظف', (r) => `<b>${esc(na(o(r).assignedEmployeeName))}</b>`],
       ['VIN', (r) => `<span class="vin-ltr coord-vin">${esc(r.vin)}</span>`],
-      ['Proforma', (r) => esc(na(r.raw.proformaDate))],
-      ['Order', (r) => esc(na(r.raw.salesOrder))],
-      ['Product', (r) => esc(na(r.raw.product))],
-      ['Sales Type', (r) => esc(na(r.raw.salesType))],
-      ['S/A', (r) => esc(na(r.raw.salesAdvisor))],
-      ['GT Loc', (r) => esc(na(r.raw.gtLocation))],
-      ['Veh Loc', (r) => esc(na(r.raw.vehicleLocation))],
+      ['الحالة', (r) => (o(r).opsStatus ? statusPill(o(r).opsStatus) : '—')],
+      ['بروفورما', (r) => esc(na(r.raw.proformaDate))],
+      ['الطلب', (r) => esc(na(r.raw.salesOrder))],
+      ['المنتج', (r) => esc(na(r.raw.product))],
+      ['نوع البيع', (r) => esc(na(r.raw.salesType))],
+      ['المستشار', (r) => esc(na(r.raw.salesAdvisor))],
+      ['موقع GT', (r) => esc(na(r.raw.gtLocation))],
+      ['موقع السيارة', (r) => esc(na(r.raw.vehicleLocation))],
       ['مدينة الترحيل', (r) => esc(na(o(r).transferCity))],
       ['الناقل', (r) => `${carrierOf(r) ? `<b>${esc(carrierOf(r))}</b>` : '—'}${carrierChangeBadge(o(r))}`],
       ['المنسق', (r) => printedCell(o(r))],
@@ -726,15 +890,16 @@ Average: ${avg == null ? '—' : avg + ' days'}">
         if (printed || changed) return `<a href="${href(printed || changed)}" target="_blank" rel="noopener">المطبوع</a>`;
         return '—';
       }],
-      ['Updated', (r) => esc(String(o(r).updatedAt || '').replace('T', ' ').slice(0, 16) || '—')],
-      ['By', (r) => esc(na(o(r).updatedBy))],
+      ['آخر تحديث', (r) => esc(String(o(r).updatedAt || '').replace('T', ' ').slice(0, 16) || '—')],
+      ['بواسطة', (r) => esc(na(o(r).updatedBy))],
     ];
     const hay = (r) => [
       r.vin, r.raw.product, r.raw.salesOrder, r.raw.userName, r.raw.phone, r.raw.salesType, r.raw.salesAdvisor,
       o(r).assignedEmployeeName, o(r).opsStatus, o(r).transferCity, o(r).carrier, o(r).carrierChangedFrom, o(r).coordinatorPrintLabel,
     ].join(' ').toUpperCase().replace(/\s+/g, '');
-    table.innerHTML = `<thead><tr>${cols.map((c) => `<th>${c[0]}</th>`).join('')}</tr></thead>
-      <tbody>${list.map((r, i) => `<tr data-vin="${esc(r.vin)}" data-hay="${esc(hay(r))}" data-employee="${esc(o(r).assignedEmployeeName || '')}" data-status="${esc(o(r).opsStatus || '')}"${o(r).coordinatorPrintedAt ? ' class="is-printed"' : ''}>${cols.map((c) => `<td>${c[1](r, i)}</td>`).join('')}</tr>`).join('')
+    const sticky = new Set([0, 1, 2]);
+    table.innerHTML = `<thead><tr>${cols.map((c, ci) => `<th class="${sticky.has(ci) ? 'co-sticky' : ''}" data-col="${ci}">${c[0]}</th>`).join('')}</tr></thead>
+      <tbody>${list.map((r, i) => `<tr data-vin="${esc(r.vin)}" data-hay="${esc(hay(r))}" data-employee="${esc(o(r).assignedEmployeeName || '')}" data-status="${esc(o(r).opsStatus || '')}"${o(r).coordinatorPrintedAt ? ' class="is-printed"' : ''}>${cols.map((c, ci) => `<td class="${sticky.has(ci) ? 'co-sticky' : ''}" data-col="${ci}">${c[1](r, i)}</td>`).join('')}</tr>`).join('')
         || `<tr><td colspan="${cols.length}">لا توجد شاسيهات على Live Sheet</td></tr>`}</tbody>`;
     paintCoordFilters(list);
     filterLiveSheet();
@@ -1090,6 +1255,7 @@ Average: ${avg == null ? '—' : avg + ' days'}">
         openAddVinPicker(row, memoSource);
       });
     });
+    syncVisibleCarRows();
   }
 
   function getSelectedVins(exceptRow) {
@@ -1109,9 +1275,28 @@ Average: ${avg == null ? '—' : avg + ' days'}">
     }, 0);
   }
 
+  function syncVisibleCarRows() {
+    const form = $('deliveryForm');
+    if (!form) return;
+    let lastFilled = -1;
+    const els = AR_NUMS.map((_, i) => form.querySelector(`[name="car_chassis_${i}"]`));
+    els.forEach((el, i) => {
+      if (el && el.value.trim()) lastFilled = i;
+    });
+    const showUntil = Math.min(AR_NUMS.length - 1, Math.max(lastFilled + 1, minVisibleCars - 1));
+    els.forEach((el, i) => {
+      if (!el) return;
+      const tr = el.closest('tr');
+      const filled = !!(el.value && el.value.trim());
+      el.classList.toggle('is-empty', !filled);
+      if (tr) tr.classList.toggle('car-row-spare', i > showUntil);
+    });
+  }
+
   function syncCarCount() {
     const n = countFilledChassis();
     $('car_count').value = n ? String(n) : '';
+    syncVisibleCarRows();
   }
 
   function isWarehouse() {
@@ -1501,7 +1686,7 @@ Average: ${avg == null ? '—' : avg + ' days'}">
       el.readOnly = !typed;
       el.placeholder = typed ? 'اكتب رقم الشاسية' : 'انقر للاختيار';
     });
-    $('navTitle').textContent = warehouse ? 'التسليم في المستودع' : display ? 'Display & Internal' : 'مذكرة ترحيل السيارات';
+    $('navTitle').textContent = warehouse ? 'التسليم في المستودع' : display ? 'داخلي وصالة العرض' : 'مذكرة ترحيل السيارات';
     $('printHeroTitle').textContent = warehouse
       ? 'قائمة فحص السيارات وقت التسليم'
       : display ? 'مذكرة ترحيل — داخلي / صالة عرض' : 'مذكرة ترحيل السيارات';
@@ -1534,6 +1719,7 @@ Average: ${avg == null ? '—' : avg + ' days'}">
   }
 
   function resetPrintForm() {
+    minVisibleCars = 1;
     $('deliveryForm').reset();
     buildCarRows();
     setPrintStatus('');
@@ -1619,7 +1805,7 @@ Average: ${avg == null ? '—' : avg + ' days'}">
       const meta = $('vinSrcMeta');
       if (meta) {
         const last = data.lastSalesRaw;
-        meta.textContent = `${salesRawRows.length} غير معيّن${last && last.at ? ` · Sales Raw ${new Date(last.at).toLocaleString()}` : ''}`;
+        meta.textContent = `${salesRawRows.length} غير معيّن${last && last.at ? ` · المبيعات الخام ${new Date(last.at).toLocaleString('ar')}` : ''}`;
       }
     } finally {
       salesRawLoading = false;
@@ -1631,9 +1817,11 @@ Average: ${avg == null ? '—' : avg + ' days'}">
     document.querySelectorAll('#vinSrcTabs [data-vin-src]').forEach((b) => {
       b.classList.toggle('is-active', b.dataset.vinSrc === vinSource);
     });
-    $('vinModalTitle').textContent = vinSource === 'sales'
-      ? 'إذا لم يتم تعيين الشاسيه — ابحث في Sales Raw'
-      : 'أضف سيارة من Live Sheet';
+    $('vinModalTitle').textContent = vinPickerMode === 'open-warehouse'
+      ? (vinSource === 'sales' ? 'التسليم في المستودع — المبيعات الخام' : 'التسليم في المستودع — Live Sheet')
+      : (vinSource === 'sales'
+        ? 'إذا لم يتم تعيين الشاسيه — ابحث في المبيعات الخام'
+        : 'أضف سيارة من Live Sheet');
     setVinModalNote('');
     if (vinSource === 'sales') {
       salesRawRows = null;
@@ -1642,7 +1830,7 @@ Average: ${avg == null ? '—' : avg + ' days'}">
         .then(() => renderVinModal($('vinModalSearch').value))
         .catch((e) => {
           salesRawRows = [];
-          setVinModalNote(e.message || 'تعذر تحميل Sales Raw');
+          setVinModalNote(e.message || 'تعذر تحميل المبيعات الخام');
           renderVinModal($('vinModalSearch').value);
         });
       return;
@@ -1672,10 +1860,10 @@ Average: ${avg == null ? '—' : avg + ' days'}">
   function renderVinModal(query) {
     const q = String(query || '').trim().toUpperCase().replace(/\s+/g, '');
     const exclude = new Set(vinPickerMode === 'add-row' ? getSelectedVins(activeVinRow) : []);
-    const salesMode = vinPickerMode === 'add-row' && vinSource === 'sales';
+    const salesMode = vinSource === 'sales';
     const grid = $('vinModalGrid');
     if (salesMode && salesRawRows === null) {
-      grid.innerHTML = '<p class="vin-empty">جاري تحميل Sales Raw…</p>';
+      grid.innerHTML = '<p class="vin-empty">جارٍ تحميل المبيعات الخام…</p>';
       return;
     }
     const source = salesMode ? salesPickList() : rows.map((r) => ({ ...r, src: 'live' }));
@@ -1697,7 +1885,7 @@ Average: ${avg == null ? '—' : avg + ' days'}">
       ? `${list.length} شاسيه${q ? ' مطابق' : ' على Live Sheet'}`
       : '';
     if (!list.length) {
-      grid.innerHTML = `<p class="vin-empty">${salesMode ? 'لا توجد شاسيهات في Sales Raw مطابقة' : 'لا توجد شاسيهات من Live Sheet مطابقة'}</p>`;
+      grid.innerHTML = `<p class="vin-empty">${salesMode ? 'لا توجد شاسيهات في المبيعات الخام مطابقة' : 'لا توجد شاسيهات من Live Sheet مطابقة'}</p>`;
       if (countNote) setVinModalNote(countNote);
       return;
     }
@@ -1705,7 +1893,7 @@ Average: ${avg == null ? '—' : avg + ' days'}">
     grid.innerHTML = list.map((r) => {
       const carrier = String((r.ops && r.ops.carrier) || '').trim();
       const badge = salesMode
-        ? `<span class="vin-src-badge vin-src-badge--${r.src}">${r.src === 'live' ? 'على Live Sheet' : 'Sales Raw · غير معيّن'}</span>`
+        ? `<span class="vin-src-badge vin-src-badge--${r.src}">${r.src === 'live' ? 'على Live Sheet' : 'مبيعات خام · غير معيّن'}</span>`
         : '';
       return `
       <button type="button" class="vin-card" data-vin="${esc(r.vin)}">
@@ -1800,13 +1988,11 @@ Average: ${avg == null ? '—' : avg + ' days'}">
   function openWarehouseSearch() {
     vinPickerMode = 'open-warehouse';
     activeVinRow = null;
-    vinSource = 'live';
-    $('vinSrcTabs').classList.add('hidden');
-    setVinModalNote('');
-    $('vinModalTitle').textContent = 'التسليم في المستودع — ابحث عن الشاسيه';
     $('vinModalSearch').value = '';
-    renderVinModal('');
+    $('vinSrcTabs').classList.remove('hidden');
+    $('vinModalFoot').classList.remove('hidden');
     $('vinModal').classList.add('open');
+    setVinSource('live');
     setTimeout(() => $('vinModalSearch').focus(), 40);
   }
 
@@ -2032,10 +2218,32 @@ Average: ${avg == null ? '—' : avg + ' days'}">
     $('btnPrint').addEventListener('click', doPrintA4);
     $('btnPrint2').addEventListener('click', doPrintA4);
     $('btnToday').addEventListener('click', setTodayDates);
+    if ($('btnAddCar')) {
+      $('btnAddCar').addEventListener('click', () => {
+        minVisibleCars = Math.min(AR_NUMS.length, minVisibleCars + 1);
+        syncVisibleCarRows();
+      });
+    }
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       doPrintA4();
     });
+  }
+
+  function trapDialogFocus(e, root) {
+    if (e.key !== 'Tab' || !root) return;
+    const nodes = [...root.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+      .filter((el) => !el.disabled && !el.closest('.hidden') && el.offsetParent !== null);
+    if (!nodes.length) return;
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
   }
 
   async function boot() {
@@ -2048,6 +2256,19 @@ Average: ${avg == null ? '—' : avg + ' days'}">
 
     $('btnLogin').addEventListener('click', login);
     $('loginPass').addEventListener('keydown', (e) => { if (e.key === 'Enter') login(); });
+    if ($('loginPassEye')) {
+      $('loginPassEye').addEventListener('click', () => {
+        const input = $('loginPass');
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        $('loginPassEye').setAttribute('aria-pressed', show ? 'true' : 'false');
+        $('loginPassEye').setAttribute('aria-label', show ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور');
+      });
+    }
+    document.addEventListener('click', (e) => {
+      const menu = $('coUserMenu');
+      if (menu && menu.open && !menu.contains(e.target)) menu.removeAttribute('open');
+    });
     $('btnLogout').addEventListener('click', logout);
     $('btnBackWorkspace').addEventListener('click', () => {
       releaseAttendanceHold().finally(() => {
@@ -2095,8 +2316,40 @@ Average: ${avg == null ? '—' : avg + ' days'}">
       $('btnPrintedMemos').addEventListener('click', () => setViewTab('prints'));
     }
     if ($('printedMemoSearch')) {
+      let memoTimer = null;
       $('printedMemoSearch').addEventListener('input', () => {
-        printedMemoQuery = $('printedMemoSearch').value;
+        clearTimeout(memoTimer);
+        memoTimer = setTimeout(() => {
+          printedMemoQuery = $('printedMemoSearch').value;
+          renderPrintedMemos();
+        }, 120);
+      });
+    }
+    ['printedMemoFrom', 'printedMemoTo'].forEach((id) => {
+      if ($(id)) $(id).addEventListener('change', renderPrintedMemos);
+    });
+    document.querySelectorAll('[data-memo-range]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const today = saudiDayOffset(0);
+        const ranges = {
+          today: [today, today],
+          yesterday: [saudiDayOffset(-1), saudiDayOffset(-1)],
+          week: [saudiDayOffset(-6), today],
+          clear: ['', ''],
+        };
+        const [from, to] = ranges[b.dataset.memoRange] || ['', ''];
+        $('printedMemoFrom').value = from;
+        $('printedMemoTo').value = to;
+        renderPrintedMemos();
+      });
+    });
+    if ($('printedMemoCompanies')) {
+      $('printedMemoCompanies').addEventListener('click', (e) => {
+        const chip = e.target.closest('[data-memo-company], [data-memo-company-all]');
+        if (!chip) return;
+        if (chip.hasAttribute('data-memo-company-all')) printedMemoCompanies.clear();
+        else if (printedMemoCompanies.has(chip.dataset.memoCompany)) printedMemoCompanies.delete(chip.dataset.memoCompany);
+        else printedMemoCompanies.add(chip.dataset.memoCompany);
         renderPrintedMemos();
       });
     }
@@ -2143,7 +2396,9 @@ Average: ${avg == null ? '—' : avg + ' days'}">
     $('vinModal').addEventListener('click', (e) => { if (e.target === $('vinModal')) closeVinModal(); });
     $('vinModalSearch').addEventListener('input', () => renderVinModal($('vinModalSearch').value));
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && $('vinModal').classList.contains('open')) closeVinModal();
+      if (!$('vinModal').classList.contains('open')) return;
+      if (e.key === 'Escape') closeVinModal();
+      else trapDialogFocus(e, $('vinModal'));
     });
     if ($('coPerfApply')) {
       $('coPerfApply').addEventListener('click', () => {
@@ -2180,7 +2435,9 @@ Average: ${avg == null ? '—' : avg + ' days'}">
     wireDtsFilter('dtsCoStatus', 'status');
     wireDtsFilter('dtsCoSearch', 'q', 'input');
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && $('dtsModal') && !$('dtsModal').hidden) closeDaysToSalesModal();
+      if (!$('dtsModal') || $('dtsModal').hidden) return;
+      if (e.key === 'Escape') closeDaysToSalesModal();
+      else trapDialogFocus(e, $('dtsModal'));
     });
     setCoPerfMonthDefaults();
     bindPrintForm();

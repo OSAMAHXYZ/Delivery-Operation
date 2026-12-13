@@ -1684,6 +1684,17 @@ body.vsnd-screen .vsnd-total-btn {
   font: inherit;
 }
 .vsnd-live-table .vin-btn:hover { text-decoration: underline; }
+#live-table select.cell-edit,
+.vsnd-live-table select.cell-edit,
+table.data select.cell-edit {
+  width: auto;
+  min-width: 120px;
+  max-width: 240px;
+}
+#weight-save:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 
 /* SLA Control Center */
 .sla-kpi-row {

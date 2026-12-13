@@ -31,7 +31,7 @@
     <div class="login-error" id="login-error"></div>
   </div>
 
-  <script src="shared.js?v=20261003scope2"></script>
+  <script src="shared.js?v=20261213users"></script>
   <script>
     (function () {
       const { api, esc, setSession, getUser, getToken } = DTX;
@@ -39,19 +39,67 @@
         hanouf: 'employee.html',
         coordinator: 'coordinator.html',
         employee: 'employee.html',
+        tracker: 'tracker.html',
+      };
+      const PAGE_BY_KEY = {
+        employee: 'employee.html',
+        coordinator: 'coordinator.html',
+        tracker: 'tracker.html',
       };
       const ROLE_LABEL = {
         hanouf: 'Hanouf · uploads',
         coordinator: 'Coordinator',
         employee: 'Employee',
+        tracker: 'Tracker',
       };
+
+      function pagesOf(user) {
+        if (user && Array.isArray(user.pages) && user.pages.length) return user.pages;
+        if (user && user.role === 'tracker') return ['tracker'];
+        if (user && user.role === 'coordinator') return ['coordinator'];
+        if (user && user.canCoordinate) return ['employee', 'coordinator'];
+        return ['employee'];
+      }
+
+      function scopeFor(user) {
+        const pages = pagesOf(user);
+        if (pages.length === 1 && pages[0] === 'tracker') return 'tracker';
+        if (pages.length === 1 && pages[0] === 'coordinator') return 'coordinator';
+        if (user && (user.role === 'hanouf' || user.role === 'employee')) return 'employee';
+        if (user && user.role === 'coordinator') return 'coordinator';
+        return 'default';
+      }
+
+      function showChooser(user) {
+        const pages = pagesOf(user);
+        const card = document.querySelector('.login-card');
+        const host = document.getElementById('page-chooser') || document.createElement('div');
+        host.id = 'page-chooser';
+        host.innerHTML = `<p>Open a page for ${esc(user.name)}</p>`
+          + pages.map((key) => `<button type="button" class="btn-primary" data-page="${esc(key)}" style="width:100%;margin-top:8px">${esc(ROLE_LABEL[key] || key)}</button>`).join('');
+        if (!host.parentNode) card.appendChild(host);
+        host.querySelectorAll('button').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const key = btn.dataset.page;
+            const scope = key === 'tracker' ? 'tracker' : key === 'coordinator' ? 'coordinator' : 'employee';
+            DTX.useSessionScope(scope);
+            DTX.setSession(window.__dtLogin.token, window.__dtLogin.user);
+            location.href = PAGE_BY_KEY[key] || 'index.html';
+          });
+        });
+      }
 
       function goToRolePage(user) {
         if (user && (user.id === 'collector' || user.role === 'admin')) {
           location.href = 'admin.html';
           return;
         }
-        location.href = PAGE_BY_ROLE[user.role] || 'index.html';
+        const pages = pagesOf(user);
+        if (pages.length > 1) {
+          showChooser(user);
+          return;
+        }
+        location.href = PAGE_BY_KEY[pages[0]] || PAGE_BY_ROLE[user.role] || 'index.html';
       }
 
       async function boot() {
@@ -90,10 +138,13 @@
               password: document.getElementById('login-pass').value,
             },
           });
-          const scope = data.user.role === 'coordinator' ? 'coordinator'
-            : (data.user.role === 'hanouf' || data.user.role === 'employee') ? 'employee'
-              : 'default';
+          const scope = scopeFor(data.user);
           DTX.useSessionScope(scope);
+          if (pagesOf(data.user).length > 1) {
+            window.__dtLogin = data;
+            showChooser(data.user);
+            return;
+          }
           setSession(data.token, data.user);
           goToRolePage(data.user);
         } catch (e) {

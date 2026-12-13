@@ -228,7 +228,10 @@ function createStore(filePath) {
 
   function getUserByLogin(name) {
     const key = String(name || '').trim().toLowerCase();
-    return USERS.find((u) => u.id === key || u.name.toLowerCase() === key) || null;
+    const built = USERS.find((u) => u.id === key || u.name.toLowerCase() === key);
+    if (built) return built;
+    const extras = data.meta && Array.isArray(data.meta.extraUsers) ? data.meta.extraUsers : [];
+    return extras.find((u) => u.id === key || String(u.name || '').toLowerCase() === key) || null;
   }
 
   function createSession(user) {
@@ -472,6 +475,21 @@ function createStore(filePath) {
     return backupStatus();
   }
 
+  function replaceData(next) {
+    const src = next && typeof next === 'object' ? next : {};
+    if (!src.vehicles || typeof src.vehicles !== 'object' || !Object.keys(src.vehicles).length) {
+      throw new Error('vehicles required');
+    }
+    data.vehicles = src.vehicles;
+    if (Array.isArray(src.prints)) data.prints = src.prints;
+    if (Array.isArray(src.attendance)) data.attendance = src.attendance;
+    if (Array.isArray(src.audit)) data.audit = src.audit;
+    if (src.meta && typeof src.meta === 'object') data.meta = src.meta;
+    rebuildVinIndex();
+    save();
+    return snapshotCounts(data);
+  }
+
   function backupStatus() {
     const last = readLastBackup();
     const lastAt = last && last.savedAt ? String(last.savedAt) : '';
@@ -535,6 +553,7 @@ function createStore(filePath) {
     readLastBackup,
     writeBackup,
     restoreLastBackup,
+    replaceData,
     backupStatus,
     filePath,
   };

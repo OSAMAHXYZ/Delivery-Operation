@@ -645,7 +645,7 @@ body.lx .card { min-width: 0; }
     height: auto;
     flex-direction: row;
     align-items: center;
-    gap: 8px;
+  gap: 8px;
     padding: 8px;
     overflow-x: auto;
     overflow-y: hidden;
@@ -666,11 +666,11 @@ body.lx .card { min-width: 0; }
   body.lx.vsnd-screen .topnav .brand span,
   body.lx .lx-nav-label { display: none !important; }
   body.lx .nav-links {
-    flex-direction: row;
+  flex-direction: row;
     flex-wrap: nowrap;
     flex: 0 0 auto;
     overflow: visible;
-    align-items: center;
+  align-items: center;
   }
   body.lx .nav-links .tab-btn,
   body.lx .nav-links a {
@@ -1434,6 +1434,41 @@ body.lx .arch-ver-card.is-current {
   background: #f0fdfa;
   border-color: #99f6e4;
 }
+body.lx .arch-chg-count {
+  margin-top: 3px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #b45309;
+}
+body.lx .arch-chg {
+  width: 100%;
+  margin-top: 6px;
+  border-collapse: collapse;
+  font-size: 0.76rem;
+  background: #fff;
+  border: 1px solid var(--ix-line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+body.lx .arch-chg th,
+body.lx .arch-chg td {
+  padding: 5px 8px;
+  border-bottom: 1px solid #eef2f7;
+  text-align: start;
+  vertical-align: top;
+}
+body.lx .arch-chg th {
+  background: #f1f5f9;
+  font-size: 0.68rem;
+  color: #475569;
+}
+body.lx .arch-chg-from { color: #991b1b; text-decoration: line-through; text-decoration-color: rgba(153, 27, 27, 0.4); }
+body.lx .arch-chg-to { color: #166534; font-weight: 700; }
+body.lx .arch-chg-none {
+  margin: 6px 0 0;
+  font-size: 0.74rem;
+  color: #64748b;
+}
 @media (max-width: 900px) {
   body.lx .arch-actions { width: 100%; }
   body.lx .arch-actions input[type="search"] { flex: 1 1 160px; }
@@ -1458,3 +1493,20 @@ body.lx .ix-print-row span { overflow: hidden; text-overflow: ellipsis; white-sp
 body.lx .ix-print-row em { font-style: normal; font-weight: 700; text-align: end; }
 body.lx .ix-print-jump { display: flex; flex-direction: column; gap: 6px; }
 body.lx .ix-wide-host .ix-print-log { max-height: none; }
+
+@media (max-width: 720px) {
+  body.lx .top-right {
+    flex-wrap: wrap !important;
+    align-items: flex-start;
+    height: auto;
+    min-height: 0;
+    row-gap: 8px;
+  }
+  body.lx .lx-crumb-wrap { flex: 1 1 auto; }
+  body.lx .lx-top-tools {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  body.lx .live-clock { display: none !important; }
+}

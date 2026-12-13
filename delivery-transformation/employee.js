@@ -21,6 +21,7 @@
     appointmentDue: 0,
     selected: new Set(),
     selInfo: {},
+    colGroups: { vehicle: true, guest: true, accounts: true, traffic: true, delivery: true, notes: true },
     rowIndex: {},
     liveOnlySelected: false,
     liveCols: [],
@@ -93,9 +94,28 @@
     return isManager() || !!(state.user && state.user.canEditAnyVin);
   }
 
+  function canEditCityCarrier() {
+    return !!(state.user && state.user.canEditCityCarrier);
+  }
+
+  function limitedSheet() {
+    const views = state.user && state.user.sheetViews;
+    return Array.isArray(views) && views.length > 0;
+  }
+
+  function canEditSheetField(row, field) {
+    if (field === 'transferCity') return !!(row && (row.canEdit || canEditCityCarrier()));
+    if (field === 'carrier') return !!((row && row.canEdit && canAssignCarrier()) || canEditCityCarrier());
+    return !!(row && row.canEdit);
+  }
+
   /** Hanouf + Rasha only: assign الناقل (carrier company). */
   function canAssignCarrier() {
-    return !!(state.user && state.user.canAssignCarrier);
+    return !!(state.user && (
+      state.user.canAssignCarrier
+      || state.user.id === 'hanouf'
+      || state.user.id === 'rasha'
+    ));
   }
 
   function isRuba() {
@@ -145,7 +165,7 @@
     const at = (ops && ops.guestCollectAt) || '';
     if (!at) return '<span class="guest-timer" data-guest-timer="">Set time</span>';
     const c = formatCountdown(at);
-    const when = at.replace('T', ' ').slice(0, 16);
+    const when = formatLocal(at) || at.replace('T', ' ').slice(0, 16);
     return `<span class="guest-timer ${c.due ? 'is-due' : ''}" data-guest-timer="${esc(at)}" title="${esc(when)}">${esc(c.text)}</span>`;
   }
 
@@ -198,9 +218,417 @@
   }
 
   function formatWhen(iso) {
+    return formatLocal(iso);
+  }
+
+  function formatLocal(iso) {
     if (!iso) return '';
-    const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? '' : d.toLocaleString();
+    const raw = String(iso);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      const [y, m, d] = raw.split('-').map(Number);
+      const dt = new Date(y, m - 1, d);
+      if (Number.isNaN(dt.getTime())) return raw;
+      return dt.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+    }
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return raw.replace('T', ' ').slice(0, 19);
+    return d.toLocaleString(undefined, {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  }
+
+  function normId(v) {
+    return String(v == null ? '' : v).trim().toLowerCase();
+  }
+
+  function employeeMatchIds(user) {
+    const ids = new Set([normId(user && user.id), normId(user && user.username), normId(user && user.name)].filter(Boolean));
+    ((state.meta && state.meta.employees) || []).forEach((e) => {
+      if (!e) return;
+      if (ids.has(normId(e.id)) || ids.has(normId(e.username)) || ids.has(normId(e.name))) {
+        [e.id, e.username, e.name].forEach((x) => { if (normId(x)) ids.add(normId(x)); });
+      }
+    });
+    return ids;
+  }
+
+  function displayRole() {
+    if (!state.user) return '';
+    if (isAdmin()) return 'Admin';
+    if (isManager()) return 'Manager';
+    return 'Employee';
+  }
+
+  function initialsOf(name) {
+    const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return '?';
+    return parts.slice(0, 2).map((p) => p[0]).join('').toUpperCase();
+  }
+
+  const COL_GROUPS = {
+    vehicle: { label: 'Vehicle', keys: ['proforma', 'order', 'product', 'salestype', 'sa', 'gt', 'veh'] },
+    guest: { label: 'Guest', keys: ['guest', 'appt', 'guestsent', 'sig'] },
+    accounts: { label: 'Accounts', keys: ['accsent', 'accok'] },
+    traffic: { label: 'Traffic', keys: ['vin1502', 'traffic', 'fees', 'ins', 'reg'] },
+    delivery: { label: 'Delivery', keys: ['city', 'carrier', 'page'] },
+    notes: { label: 'Notes', keys: ['notes', 'updated', 'by'] },
+  };
+
+  const COL_LABELS = {
+    employee: 'Employee',
+    status: 'Status',
+    vin: 'VIN',
+    proforma: 'Proforma',
+    order: 'Order',
+    product: 'Product',
+    customer: 'Customer',
+    owner: 'Invoice Owner',
+    phone: 'Phone',
+    salestype: 'Sales Type',
+    sa: 'S/A',
+    guest: 'Guest Exp',
+    appt: 'Appointment',
+    gt: 'GT Loc',
+    veh: 'Veh Loc',
+    guestsent: 'إرسال الضيف',
+    sig: 'استلام التواقيع',
+    accsent: 'إرسال للحسابات',
+    accok: 'موافقة الحسابات',
+    vin1502: 'VIN 1502',
+    traffic: 'ملف المرور',
+    fees: 'Traffic Fees',
+    ins: 'Insurance',
+    reg: 'إصدار الاستمارة',
+    city: 'مدينة الترحيل',
+    carrier: 'الناقل',
+    notes: 'ملاحظات',
+    page: 'الصفحة',
+    updated: 'Updated',
+    by: 'By',
+  };
+
+  function colGroupStoreKey() {
+    return `dt_xform_colgroups_${state.user ? state.user.id : 'anon'}`;
+  }
+
+  function colOrderStoreKey() {
+    return `dt_xform_colorder_${state.user ? state.user.id : 'anon'}`;
+  }
+
+  function loadColGroups() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(colGroupStoreKey()) || '{}') || {};
+      state.colGroups = {
+        vehicle: true, guest: true, accounts: true, traffic: true, delivery: true, notes: true, ...saved,
+      };
+    } catch {
+      state.colGroups = { vehicle: true, guest: true, accounts: true, traffic: true, delivery: true, notes: true };
+    }
+  }
+
+  function saveColGroups() {
+    try { localStorage.setItem(colGroupStoreKey(), JSON.stringify(state.colGroups || {})); } catch { /* ignore */ }
+  }
+
+  function loadColOrder() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(colOrderStoreKey()) || '[]');
+      state.colOrder = Array.isArray(saved) ? saved.map((k) => String(k || '')).filter(Boolean) : [];
+    } catch {
+      state.colOrder = [];
+    }
+  }
+
+  function saveColOrder() {
+    try { localStorage.setItem(colOrderStoreKey(), JSON.stringify(state.colOrder || [])); } catch { /* ignore */ }
+  }
+
+  function knownColKeys() {
+    const keys = ['employee', 'status', 'vin', 'proforma', 'order', 'product'];
+    if (showCustomerFields()) keys.push('customer', 'owner', 'phone');
+    keys.push(
+      'salestype', 'sa', 'guest', 'appt', 'gt', 'veh', 'guestsent', 'sig',
+      'accsent', 'accok', 'vin1502', 'traffic', 'fees', 'ins', 'reg',
+      'city', 'carrier', 'notes', 'page', 'updated', 'by',
+    );
+    return keys;
+  }
+
+  function currentColOrder() {
+    const keys = knownColKeys();
+    const rank = new Map((state.colOrder || []).map((k, i) => [k, i]));
+    return keys.slice().sort((a, b) => {
+      const ra = rank.has(a) ? rank.get(a) : 1000 + keys.indexOf(a);
+      const rb = rank.has(b) ? rank.get(b) : 1000 + keys.indexOf(b);
+      return ra - rb;
+    });
+  }
+
+  function orderCols(cols) {
+    const list = cols || [];
+    const rank = new Map(currentColOrder().map((k, i) => [k, i]));
+    const pinned = list.filter((c) => c.key === 'num');
+    const rest = list.filter((c) => c.key !== 'num');
+    rest.sort((a, b) => {
+      const ra = rank.has(a.key) ? rank.get(a.key) : 1000;
+      const rb = rank.has(b.key) ? rank.get(b.key) : 1000;
+      return ra - rb;
+    });
+    return pinned.concat(rest);
+  }
+
+  function applyColOrder(order) {
+    state.colOrder = order;
+    saveColOrder();
+    state.liveFingerprint = '';
+    state.liveRevFilter = '';
+    const again = state.view === 'live'
+      ? loadLiveSheet()
+      : ((state.view === 'my' || state.view === 'mine') ? loadMy() : Promise.resolve());
+    return again.then(() => {
+      const pop = $('#live-col-pop');
+      if (pop && !pop.hidden) renderColMenu();
+    }).catch(() => {});
+  }
+
+  function visibleCols(cols) {
+    const hidden = new Set();
+    Object.entries(COL_GROUPS).forEach(([g, meta]) => {
+      if (state.colGroups && state.colGroups[g] === false) meta.keys.forEach((k) => hidden.add(k));
+    });
+    return orderCols((cols || []).filter((c) => !hidden.has(c.key)));
+  }
+
+  function stickyLooksDefault(cols) {
+    return ['num', 'employee', 'status', 'vin'].every((key, i) => cols[i] && cols[i].key === key);
+  }
+
+  function headCell(c) {
+    if (c.raw) return c.label;
+    if (c.key === 'num') return esc(c.label);
+    return `<span class="th-inner"><span class="col-grip" data-grip="${esc(c.key)}" title="Drag to move this column" aria-hidden="true"></span><span class="th-label">${esc(c.label)}</span></span>`;
+  }
+
+  let colDrag = null;
+
+  function endColDrag(commit) {
+    const d = colDrag;
+    colDrag = null;
+    if (!d) return;
+    cancelAnimationFrame(d.frame);
+    d.ghost.remove();
+    d.line.remove();
+    d.source.classList.remove('is-col-source');
+    d.table.querySelectorAll(`td.col-${CSS.escape(d.key)}`).forEach((td) => td.classList.remove('is-col-source'));
+    document.body.classList.remove('is-col-dragging');
+    if (!commit || !d.target) return;
+    const order = currentColOrder();
+    const from = order.indexOf(d.key);
+    if (from < 0) return;
+    order.splice(from, 1);
+    let to = order.indexOf(d.target);
+    if (to < 0) return;
+    if (d.after) to += 1;
+    order.splice(to, 0, d.key);
+    applyColOrder(order);
+  }
+
+  function dropSpot(d, x) {
+    const heads = [...d.table.querySelectorAll('thead tr.live-hrow th[data-col]')].filter((th) => th.dataset.col !== 'num');
+    let best = null;
+    heads.forEach((th) => {
+      const r = th.getBoundingClientRect();
+      if (x >= r.left && x <= r.right) best = { th, r };
+    });
+    if (!best && heads.length) {
+      const first = heads[0].getBoundingClientRect();
+      const last = heads[heads.length - 1].getBoundingClientRect();
+      best = x < first.left ? { th: heads[0], r: first } : { th: heads[heads.length - 1], r: last };
+    }
+    if (!best) return null;
+    const after = x > best.r.left + best.r.width / 2;
+    return { key: best.th.dataset.col, after, edge: after ? best.r.right : best.r.left };
+  }
+
+  function moveColDrag(e) {
+    const d = colDrag;
+    if (!d) return;
+    d.x = e.clientX;
+    d.y = e.clientY;
+    d.ghost.style.transform = `translate(${d.x + 12}px, ${d.y + 10}px)`;
+    const spot = dropSpot(d, d.x);
+    const box = d.scroller.getBoundingClientRect();
+    const same = !spot || spot.key === d.key
+      || (spot.key === d.prev && spot.after) || (spot.key === d.next && !spot.after);
+    if (same) {
+      d.target = '';
+      d.line.hidden = true;
+    } else {
+      d.target = spot.key;
+      d.after = spot.after;
+      d.line.hidden = false;
+      d.line.style.left = `${Math.round(spot.edge) - 2}px`;
+      d.line.style.top = `${Math.round(box.top)}px`;
+      d.line.style.height = `${Math.round(Math.min(box.height, window.innerHeight - box.top))}px`;
+    }
+  }
+
+  function startColDrag(e, table) {
+    const grip = e.target.closest('.col-grip');
+    const th = grip && grip.closest('th[data-col]');
+    if (!th || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const scroller = th.closest('.live-sheet-wrap') || table.parentElement;
+    const heads = [...table.querySelectorAll('thead tr.live-hrow th[data-col]')];
+    const at = heads.indexOf(th);
+    const ghost = document.createElement('div');
+    ghost.className = 'col-drag-ghost';
+    ghost.textContent = (th.querySelector('.th-label') || th).textContent;
+    const line = document.createElement('div');
+    line.className = 'col-drop-line';
+    line.hidden = true;
+    document.body.append(ghost, line);
+    th.classList.add('is-col-source');
+    table.querySelectorAll(`td.col-${CSS.escape(th.dataset.col)}`).forEach((td) => td.classList.add('is-col-source'));
+    document.body.classList.add('is-col-dragging');
+    colDrag = {
+      key: th.dataset.col,
+      prev: heads[at - 1] ? heads[at - 1].dataset.col : '',
+      next: heads[at + 1] ? heads[at + 1].dataset.col : '',
+      table,
+      scroller,
+      source: th,
+      ghost,
+      line,
+      target: '',
+      after: false,
+      x: e.clientX,
+      y: e.clientY,
+      frame: 0,
+    };
+    moveColDrag(e);
+    const tick = () => {
+      const d = colDrag;
+      if (!d) return;
+      const box = d.scroller.getBoundingClientRect();
+      const edge = 60;
+      let dx = 0;
+      if (d.x < box.left + edge) dx = -Math.ceil((box.left + edge - d.x) / 4);
+      else if (d.x > box.right - edge) dx = Math.ceil((d.x - (box.right - edge)) / 4);
+      if (dx) {
+        d.scroller.scrollLeft += dx;
+        moveColDrag({ clientX: d.x, clientY: d.y });
+      }
+      d.frame = requestAnimationFrame(tick);
+    };
+    colDrag.frame = requestAnimationFrame(tick);
+  }
+
+  if (!window.__dtxColDrag) {
+    window.__dtxColDrag = true;
+    document.addEventListener('pointermove', (e) => { if (colDrag) moveColDrag(e); });
+    document.addEventListener('pointerup', () => { if (colDrag) endColDrag(true); });
+    document.addEventListener('pointercancel', () => { if (colDrag) endColDrag(false); });
+    document.addEventListener('keydown', (e) => {
+      if (colDrag && e.key === 'Escape') {
+        e.stopPropagation();
+        endColDrag(false);
+      }
+    }, true);
+  }
+
+  function bindColDrag(table) {
+    if (!table || table.dataset.colDragBound) return;
+    table.dataset.colDragBound = '1';
+    table.addEventListener('pointerdown', (e) => startColDrag(e, table), true);
+  }
+
+  function applyDensity() {
+    const on = localStorage.getItem('dt_xform_density') === 'compact';
+    $$('.live-sheet-wrap').forEach((el) => el.classList.toggle('is-compact', on));
+    const btn = $('#live-density');
+    if (btn) {
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      btn.textContent = on ? 'Comfortable' : 'Compact';
+    }
+  }
+
+  function scrollSheetToStart() {
+    $$('.live-sheet-wrap').forEach((el) => { el.scrollLeft = 0; });
+  }
+
+  function blankLiveFilters(keepMonth) {
+    return {
+      q: '',
+      employee: [],
+      status: [],
+      carrier: [],
+      month: keepMonth ? (state.monthFilter || state.liveFilters.month || '') : '',
+    };
+  }
+
+  function syncSearchInputs(q) {
+    const v = String(q == null ? '' : q);
+    state.liveFilters.q = v;
+    const g = $('#global-search');
+    const l = $('#live-q');
+    if (g && g.value !== v) g.value = v;
+    if (l && l.value !== v) l.value = v;
+  }
+
+  function openLiveWith(patch) {
+    state.liveFilters = { ...blankLiveFilters(true), ...(patch || {}) };
+    syncSearchInputs(state.liveFilters.q || '');
+    state.liveFingerprint = '';
+    state.liveRevFilter = '';
+    setView('live');
+    scrollSheetToStart();
+  }
+
+  function kpiHtml(label, value, cls, pct) {
+    const bar = pct == null || pct === ''
+      ? ''
+      : `<div class="kpi-bar" aria-hidden="true"><span style="width:${Math.max(0, Math.min(100, Number(pct) || 0))}%"></span></div>`;
+    return `<article class="kpi ${cls || ''}"><div class="lbl">${esc(label)}</div><div class="val">${esc(value)}</div>${bar}</article>`;
+  }
+
+  function emptySheetRow(colCount, message, which) {
+    return `<tr class="empty-row"><td colspan="${colCount}"><div class="empty-state"><p>${esc(message)}</p><button type="button" class="btn" data-clear-sheet="${esc(which)}">Clear filters</button></div></td></tr>`;
+  }
+
+  function paintLiveSkeleton() {
+    const table = $('#live-table');
+    if (!table || table.querySelector('tbody tr[data-vin]')) return;
+    const cols = 8;
+    const rows = 9;
+    table.innerHTML = `<thead><tr>${'<th><span class="sk sk-th"></span></th>'.repeat(cols)}</tr></thead><tbody>${
+      Array.from({ length: rows }, () => `<tr>${'<td><span class="sk"></span></td>'.repeat(cols)}</tr>`).join('')
+    }</tbody>`;
+    const meta = $('#live-meta-text');
+    if (meta) meta.textContent = 'Connecting…';
+  }
+
+  function appToast(msg, kind) {
+    let host = $('#app-toasts');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'app-toasts';
+      host.className = 'app-toasts';
+      document.body.appendChild(host);
+    }
+    const el = document.createElement('div');
+    el.className = `app-toast is-on ${kind === 'bad' ? 'is-bad' : 'is-ok'}`;
+    el.textContent = msg;
+    host.appendChild(el);
+    setTimeout(() => {
+      el.classList.remove('is-on');
+      setTimeout(() => el.remove(), 220);
+    }, 2200);
   }
 
   function renderImports(imports) {
@@ -284,7 +712,10 @@
   };
 
   function isMine(r) {
-    return !!(state.user && r && r.ops && r.ops.assignedEmployeeId === state.user.id);
+    if (!state.user || !r || !r.ops) return false;
+    const ids = employeeMatchIds(state.user);
+    if (ids.has(normId(r.ops.assignedEmployeeId))) return true;
+    return ids.has(normId(r.ops.assignedEmployeeName));
   }
 
   function isDone(r) {
@@ -653,12 +1084,20 @@
 
   function showSaveToast(field, ok) {
     const toast = (state.view === 'live' ? $('#live-save-toast') : $('#my-save-toast'));
-    if (!toast) return;
-    toast.hidden = false;
-    toast.textContent = ok
-      ? `Saved ✓ ${FIELD_LABELS[field] || field} · ${new Date().toLocaleTimeString()}`
-      : `Saving… ${FIELD_LABELS[field] || field}`;
-    if (ok) setTimeout(() => { toast.hidden = true; }, 2200);
+    const label = FIELD_LABELS[field] || field || '';
+    if (toast) {
+      toast.hidden = false;
+      toast.classList.toggle('is-error', ok === 'error');
+      if (ok === true) toast.textContent = `Saved ✓ ${label}`;
+      else if (ok === 'error') toast.textContent = `Could not save ${label}`;
+      else toast.textContent = `Saving… ${label}`;
+      clearTimeout(toast._fade);
+      if (ok === true || ok === 'error') {
+        toast._fade = setTimeout(() => { toast.hidden = true; toast.classList.remove('is-error'); }, 2000);
+      }
+    }
+    if (ok === true) appToast(`Saved ✓ ${label}`, 'ok');
+    if (ok === 'error') appToast(`Could not save ${label}`, 'bad');
   }
 
   async function pushOpsPatch(vin, field, value, { keepalive = false } = {}) {
@@ -711,6 +1150,7 @@
       state.liveFingerprint = '';
     } catch (err) {
       if (el) el.classList.remove('is-saving');
+      showSaveToast(field, 'error');
       throw err;
     }
   }
@@ -838,6 +1278,13 @@
 
   // ——— Nav / views ———
   function navItems() {
+    if (limitedSheet()) {
+      return [
+        { id: 'coordinator-report', label: 'Report' },
+        { id: 'live', label: 'Live Sheet' },
+        ...(state.user && state.user.canCoordinate ? [{ id: 'delivery-notes', label: 'Delivery notes' }] : []),
+      ];
+    }
     return [
       { id: 'dashboard', label: 'Dashboard' },
       { id: 'live', label: 'Live Sheet' },
@@ -862,17 +1309,46 @@
     ];
   }
 
+  function navIcon(id) {
+    const p = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+    const map = {
+      dashboard: p('M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'),
+      live: p('M4 6h16v12H4zM8 10h8M8 14h5'),
+      'coordinator-report': p('M5 19V9M12 19V5M19 19v-7'),
+      'delivery-notes': p('M7 8V4h10v4M6 17H4v-7h16v7h-2M7 14h10v6H7z'),
+      mine: p('M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4zM6 20a6 6 0 0 1 12 0'),
+      my: p('M4 6h16M4 12h16M4 18h10'),
+      assignment: p('M12 3l8 4v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z'),
+      targets: p('M12 3a9 9 0 1 0 9 9h-3a6 6 0 1 1-6-6zM12 8v4l3 2'),
+      upload: p('M12 4v12M7 9l5-5 5 5M4 20h16'),
+      'sales-raw': p('M5 4h14v16H5zM8 8h8M8 12h8M8 16h5'),
+      passwords: p('M8 11V8a4 4 0 0 1 8 0v3M7 11h10v9H7z'),
+      appointment: p('M7 4v3M17 4v3M5 8h14v12H5zM9 13h6'),
+    };
+    return map[id] || p('M5 12h14');
+  }
+
   function renderNav() {
     const nav = $('#side-nav');
-    nav.innerHTML = `<p class="sec">Menu</p>${navItems().map((i) =>
-      i.href
-        ? `<button type="button" data-href="${esc(i.href)}">${esc(i.label)}</button>`
-        : `<button type="button" data-view="${i.id}" class="${state.view === i.id ? 'active' : ''}">${esc(i.label)}</button>`
-    ).join('')}`;
+    const items = navItems();
+    const groups = [
+      { label: 'Overview', ids: ['dashboard'] },
+      { label: 'Work', ids: ['live', 'coordinator-report', 'delivery-notes', 'mine', 'my'] },
+      { label: 'Manage', ids: ['assignment', 'targets'] },
+      { label: 'Data', ids: ['upload', 'sales-raw', 'passwords', 'appointment'] },
+    ];
+    nav.innerHTML = groups.map((g) => {
+      const rows = items.filter((i) => g.ids.includes(i.id));
+      if (!rows.length) return '';
+      return `<p class="sec">${g.label}</p>${rows.map((i) =>
+        `<button type="button" data-view="${i.id}" class="${state.view === i.id ? 'active' : ''}">${navIcon(i.id)}<span>${esc(i.label)}</span></button>`
+      ).join('')}`;
+    }).join('');
     $$('#side-nav button[data-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
-    $$('#side-nav button[data-href]').forEach((b) => b.addEventListener('click', () => { location.href = b.dataset.href; }));
     $('#side-name').textContent = state.user.name;
-    $('#side-role').textContent = state.user.role;
+    $('#side-role').textContent = displayRole();
+    const av = $('#side-user-avatar');
+    if (av) av.textContent = initialsOf(state.user.name);
   }
 
   function stopLivePoll() {
@@ -893,13 +1369,29 @@
 
   function refreshViewSilent() {
     if (state.view === 'live') return loadLiveSheet({ silent: true });
+    if (state.view === 'coordinator-report') return loadCoordinatorReport();
     if (state.view === 'dashboard') return loadDashboard();
     if (state.view === 'my' || state.view === 'mine') return loadMy({ silent: true });
     if (state.view === 'appointment') return loadAppointments({ silent: true });
     return Promise.resolve();
   }
 
+  /** coordinator.html keeps its own sign-in, so hand this session over before opening it. */
+  function openCoordinatorPage(params = {}) {
+    try {
+      localStorage.setItem('dt_xform_coordinator_token', getToken() || '');
+      localStorage.setItem('dt_xform_coordinator_user', JSON.stringify(getUser() || null));
+    } catch (_) { /* ignore */ }
+    const qs = new URLSearchParams(params).toString();
+    window.open(`coordinator.html${qs ? `?${qs}` : ''}`, '_blank');
+  }
+
   function setView(view) {
+    if (view === 'delivery-notes') {
+      openCoordinatorPage({ view: 'prints' });
+      return;
+    }
+    if (limitedSheet() && view !== 'live' && view !== 'coordinator-report') view = 'live';
     state.view = view;
     stopLivePoll();
     const panel = view === 'mine' ? 'my' : view;
@@ -908,6 +1400,7 @@
     const titles = {
       dashboard: ['Dashboard', 'Delivery Control Tower'],
       live: ['Live Sheet', 'All teammates’ schedules · Sales Type (cash / bank)'],
+      'coordinator-report': ['Report', 'Click a chart to filter the VINs, or open that slice on the Live Sheet'],
       mine: ['My VINs', 'VIN numbers assigned to you'],
       passwords: ['Passwords', 'Set the sign-in password for any user'],
       my: isManager()
@@ -926,10 +1419,314 @@
     startLivePoll();
   }
 
+  const coordReport = {
+    rows: [],
+    prints: [],
+    live: null,
+    totals: {},
+    month: '',
+    filter: { companies: [], city: '', who: '', bucket: '', q: '' },
+    memoFrom: '',
+    memoTo: '',
+    allPrints: null,
+  };
+
+  /** Saudi calendar day of a print stamp, e.g. "2026-12-10". */
+  function printDay(at) {
+    const s = String(at || '').trim();
+    if (!s) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s) || /\+03:00$/.test(s)) return s.slice(0, 10);
+    const d = new Date(s);
+    if (Number.isNaN(d.getTime())) return s.slice(0, 10);
+    return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' });
+  }
+
+  const saudiDayOffset = (days) => new Date(Date.now() + days * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' });
+
+  function memoRange() {
+    let { memoFrom: from, memoTo: to } = coordReport;
+    if (from && to && from > to) [from, to] = [to, from];
+    return { from, to };
+  }
+
+  async function setMemoRange(from, to) {
+    coordReport.memoFrom = from || '';
+    coordReport.memoTo = to || '';
+    if ($('#coord-memo-from')) $('#coord-memo-from').value = coordReport.memoFrom;
+    if ($('#coord-memo-to')) $('#coord-memo-to').value = coordReport.memoTo;
+    if ((from || to) && !coordReport.allPrints) {
+      const data = await api('/prints');
+      coordReport.allPrints = ((data && data.prints) || []).filter((print) => print && print.kind !== 'warehouse');
+    }
+    renderCoordinatorReport();
+  }
+
+  const compactVin = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+  /** Plain text match, plus a VIN match that ignores spaces, dashes, and case. */
+  function reportMatch(q, vins, words) {
+    if (!q) return true;
+    const low = q.toLowerCase();
+    const cq = compactVin(q);
+    if (cq.length >= 3 && vins.some((v) => compactVin(v).includes(cq))) return true;
+    return [...vins, ...words].join(' ').toLowerCase().includes(low);
+  }
+
+  function companyOn(name) {
+    const list = coordReport.filter.companies;
+    return !list.length || list.includes(String(name || '').trim() || '—');
+  }
+
+  function renderCompanyChips() {
+    const host = $('#coord-report-companies');
+    if (!host) return;
+    const counts = new Map();
+    const keyOf = (name) => String(name || '').trim() || '—';
+    coordReport.rows.forEach((row) => counts.set(keyOf(row.company), (counts.get(keyOf(row.company)) || 0) + 1));
+    coordReport.prints.forEach((print) => { if (!counts.has(keyOf(print.company))) counts.set(keyOf(print.company), 0); });
+    const names = [...counts.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]), 'ar'));
+    const on = coordReport.filter.companies;
+    host.innerHTML = `<button type="button" class="company-chip${on.length ? '' : ' is-on'}" data-company-all>All companies <b>${esc(coordReport.rows.length)}</b></button>${names.map(([name, n]) => `<button type="button" class="company-chip${on.includes(name) ? ' is-on' : ''}" data-company="${esc(name)}" aria-pressed="${on.includes(name)}">${esc(name)} <b>${esc(n)}</b></button>`).join('')}`;
+  }
+
+  function toggleCompany(name) {
+    const list = coordReport.filter.companies;
+    const at = list.indexOf(name);
+    if (at >= 0) list.splice(at, 1);
+    else list.push(name);
+  }
+
+  function hlVin(vin, q) {
+    const cq = compactVin(q);
+    const v = String(vin || '');
+    const at = cq.length >= 3 ? v.toUpperCase().indexOf(cq) : -1;
+    if (at < 0) return esc(v);
+    return `${esc(v.slice(0, at))}<mark>${esc(v.slice(at, at + cq.length))}</mark>${esc(v.slice(at + cq.length))}`;
+  }
+
+  let finderIndex = -1;
+
+  function finderHits(q) {
+    const cq = compactVin(q);
+    if (cq.length < 3) return [];
+    const seen = new Map();
+    const add = (vin, company, status, where) => {
+      const key = compactVin(vin);
+      if (!key || !key.includes(cq)) return;
+      const hit = seen.get(key) || { vin: String(vin).trim(), company: '', status: '', where: [] };
+      if (!hit.company && company) hit.company = company;
+      if (!hit.status && status) hit.status = status;
+      if (!hit.where.includes(where)) hit.where.push(where);
+      seen.set(key, hit);
+    };
+    ((coordReport.live && coordReport.live.rows) || []).forEach((row) => add(row.vin, row.ops && row.ops.carrier, row.ops && row.ops.opsStatus, 'Live Sheet'));
+    coordReport.rows.forEach((row) => add(row.vin, row.company, '', 'Report'));
+    coordReport.prints.forEach((print) => (print.vins || []).forEach((v) => add((v && v.vin) || v, print.company, '', `Memo ${print.invoiceNumber || ''}`.trim())));
+    const hits = [...seen.values()]
+      .sort((a, b) => (compactVin(a.vin).startsWith(cq) ? 0 : 1) - (compactVin(b.vin).startsWith(cq) ? 0 : 1) || a.vin.localeCompare(b.vin))
+      .slice(0, 8);
+    if (!hits.length && cq.length >= 11) hits.push({ vin: cq, company: '', status: '', where: ['Look up on the server'] });
+    return hits;
+  }
+
+  function renderFinder() {
+    const input = $('#coord-report-q');
+    const pop = $('#coord-report-hits');
+    if (!input || !pop) return;
+    const q = input.value.trim();
+    const hits = finderHits(q);
+    if (finderIndex >= hits.length) finderIndex = hits.length - 1;
+    pop.hidden = !hits.length;
+    input.setAttribute('aria-expanded', hits.length ? 'true' : 'false');
+    pop.innerHTML = hits.map((hit, i) => `<button type="button" role="option" class="vin-hit${i === finderIndex ? ' is-active' : ''}" data-finder-vin="${esc(hit.vin)}" aria-selected="${i === finderIndex}">
+      <span class="vin-hit-vin">${hlVin(hit.vin, q)}</span>
+      <span class="vin-hit-meta">${esc([hit.status, hit.company].filter(Boolean).join(' · ') || '—')}</span>
+      <span class="vin-hit-where">${esc(hit.where.join(' · '))}</span>
+    </button>`).join('');
+  }
+
+  function closeFinder() {
+    const pop = $('#coord-report-hits');
+    if (pop) pop.hidden = true;
+    finderIndex = -1;
+    const input = $('#coord-report-q');
+    if (input) input.setAttribute('aria-expanded', 'false');
+  }
+
+  function reportTally(rows, pick) {
+    const map = new Map();
+    rows.forEach((row) => {
+      const key = String(pick(row) || '').trim() || '—';
+      map.set(key, (map.get(key) || 0) + 1);
+    });
+    return [...map.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]), 'ar'));
+  }
+
+  function reportBars(host, pairs, active, kind, live) {
+    if (!host) return;
+    const max = Math.max(1, ...pairs.map((pair) => pair[1]));
+    const isOn = (label) => (Array.isArray(active) ? active.includes(label) : active && active === label);
+    host.innerHTML = pairs.slice(0, 8).map(([label, count]) => `<button type="button" class="bar-chart-row${isOn(label) ? ' is-on' : ''}" data-report-kind="${esc(kind)}" data-report-value="${esc(label)}"${live ? ' data-report-live="1"' : ''}>
+      <span class="bar-chart-label">${esc(label)}</span>
+      <span class="bar-chart-track"><span class="bar-chart-fill saeed-fill" style="width:${Math.max(4, Math.round((count / max) * 100))}%"></span></span>
+      <b class="bar-chart-count">${esc(count)}</b>
+    </button>`).join('') || '<p class="hint">Nothing in this month.</p>';
+  }
+
+  function filteredReportRows() {
+    const f = coordReport.filter;
+    return coordReport.rows.filter((row) => {
+      if (!companyOn(row.company)) return false;
+      if (f.city && (row.city || '—') !== f.city) return false;
+      if (f.who && (row.printedBy || '—') !== f.who) return false;
+      if (f.bucket && row.bucket !== f.bucket) return false;
+      return reportMatch(f.q, [row.vin], [row.company, row.city, row.printedBy, row.status, row.bucket]);
+    });
+  }
+
+  function renderCoordinatorReport() {
+    const totals = coordReport.totals || {};
+    const month = coordReport.month || 'This month';
+    const meta = $('#coord-report-meta');
+    if (meta) {
+      meta.textContent = `${month} · ${totals.totalUniqueVins || 0} assigned · ${totals.completedVins || 0} sold · ${totals.pendingVins || 0} still open · avg ${totals.averageDaysToSales == null ? '—' : totals.averageDaysToSales} days`;
+    }
+    const kpis = $('#coord-report-kpis');
+    if (kpis) {
+      const liveTotal = coordReport.live && coordReport.live.total;
+      kpis.innerHTML = [
+        ['Assigned', totals.totalUniqueVins || 0, ''],
+        ['Sold', totals.completedVins || 0, 'ok'],
+        ['Still open', totals.pendingVins || 0, 'warn'],
+        ['Avg days', totals.averageDaysToSales == null ? '—' : totals.averageDaysToSales, 'info'],
+        ['Memos', coordReport.prints.length, ''],
+        ['Live Sheet', liveTotal == null ? '—' : liveTotal, 'info'],
+      ].map(([label, value, cls]) => kpiHtml(label, value, cls)).join('');
+    }
+    const f = coordReport.filter;
+    const actions = $('#coord-report-actions');
+    if (actions) actions.hidden = !canEditCityCarrier();
+    renderCompanyChips();
+    reportBars($('#coord-chart-company'), reportTally(coordReport.rows, (row) => row.company), f.companies, 'company');
+    reportBars($('#coord-chart-city'), reportTally(coordReport.rows, (row) => row.city), f.city, 'city');
+    reportBars($('#coord-chart-who'), reportTally(coordReport.rows, (row) => row.printedBy), f.who, 'who');
+    const days = $('#coord-chart-days');
+    if (days) {
+      const dist = coordReport.days || [];
+      const sold = dist.reduce((sum, bucket) => sum + (Number(bucket.count) || 0), 0);
+      let cursor = 0;
+      const stops = sold ? dist.map((bucket) => {
+        const start = cursor;
+        cursor += ((Number(bucket.count) || 0) / sold) * 100;
+        return `${bucket.color || '#94a3b8'} ${start}% ${cursor}%`;
+      }).join(', ') : '#e5e7eb 0% 100%';
+      days.innerHTML = `<div class="saeed-donut" style="background:conic-gradient(${stops})"><span>${sold}<small>sold</small></span></div>
+        <div class="saeed-day-list">${dist.map((bucket) => `<button type="button" class="saeed-day${f.bucket === bucket.label ? ' is-on' : ''}" data-report-kind="bucket" data-report-value="${esc(bucket.label)}">
+          <i style="background:${esc(bucket.color || '#94a3b8')}"></i>${esc(bucket.label)} <b>${esc(bucket.count || 0)}</b>
+        </button>`).join('')}</div>`;
+    }
+    const liveRows = (coordReport.live && coordReport.live.rows) || [];
+    reportBars($('#coord-chart-status'), reportTally(liveRows, (row) => row.ops && row.ops.opsStatus), '', 'status', true);
+    reportBars($('#coord-chart-carrier'), reportTally(liveRows, (row) => row.ops && row.ops.carrier), '', 'carrier', true);
+    const shown = filteredReportRows();
+    const title = $('#coord-detail-title');
+    if (title) title.textContent = shown.length === coordReport.rows.length ? 'VINs in this report' : 'Filtered VINs';
+    const detailMeta = $('#coord-detail-meta');
+    if (detailMeta) {
+      const bits = [f.companies.join(' + '), f.city, f.who, f.bucket, f.q].filter(Boolean);
+      detailMeta.textContent = bits.length
+        ? `Showing ${shown.length} of ${coordReport.rows.length} · ${bits.join(' · ')}. Click a VIN to open it.`
+        : `Showing ${shown.length} VINs. Click a chart to filter. Click a VIN to open it.`;
+    }
+    const detail = $('#coord-detail-body');
+    if (detail) {
+      const statusLabel = { SOLD: 'Sold', PENDING: 'Open', DATA_QUALITY: 'Check' };
+      detail.innerHTML = shown.slice(0, 200).map((row) => `<tr>
+        <td><button type="button" class="vin-link" data-report-vin="${esc(row.vin)}">${esc(row.vin)}</button></td>
+        <td>${esc(row.company || '—')}</td>
+        <td>${esc(row.city || '—')}</td>
+        <td>${esc(row.printedBy || '—')}</td>
+        <td>${esc(statusLabel[row.status] || row.status || '—')}</td>
+        <td class="num">${row.daysToSales == null ? '—' : esc(row.daysToSales)}</td>
+        <td>${esc(row.assignmentDate || '—')}</td>
+      </tr>`).join('') || '<tr><td colspan="7">No VINs match this filter.</td></tr>';
+      if (shown.length > 200) {
+        detail.insertAdjacentHTML('beforeend', `<tr><td colspan="7">Showing the first 200 of ${shown.length}.</td></tr>`);
+      }
+    }
+    const memos = $('#coord-memo-body');
+    if (memos) {
+      const range = memoRange();
+      const ranged = !!(range.from || range.to);
+      const source = ranged && coordReport.allPrints ? coordReport.allPrints : coordReport.prints;
+      const rows = source.filter((print) => {
+        if (ranged) {
+          const day = printDay(print.at);
+          if (range.from && (!day || day < range.from)) return false;
+          if (range.to && (!day || day > range.to)) return false;
+        }
+        if (!companyOn(print.company)) return false;
+        if (f.city && (print.city || '—') !== f.city) return false;
+        if (f.who && (print.printedBy || '—') !== f.who) return false;
+        return reportMatch(f.q, (print.vins || []).map((v) => (v && v.vin) || v), [print.invoiceNumber, print.printedBy, print.editedBy, print.company, print.city]);
+      });
+      const canReprint = !!(state.user && state.user.canCoordinate);
+      memos.innerHTML = rows.map((print) => `<tr class="${print.supersededBy ? 'is-old-memo' : ''}">
+        <td>${esc(print.invoiceNumber || '')}${print.editedFrom ? `<div class="memo-rev">Edit ${esc(print.revision || 2)} · ${esc(print.editedBy || '')}</div>` : print.supersededBy ? '<div class="memo-rev">Original · replaced</div>' : ''}</td>
+        <td>${esc(print.printedBy || '')}</td>
+        <td>${esc(print.company || '')}</td>
+        <td>${esc(print.city || '')}</td>
+        <td class="num">${Array.isArray(print.vins) ? print.vins.length : 0}</td>
+        <td>${esc(String(print.editedAt || print.at || '').replace('T', ' ').slice(0, 16))}</td>
+        ${canReprint ? `<td><button type="button" class="btn btn-sm" data-open-print="${esc(print.id)}">Edit &amp; reprint</button></td>` : ''}
+      </tr>`).join('') || `<tr><td colspan="${canReprint ? 7 : 6}">No memos match this filter.</td></tr>`;
+      const head = $('#coord-memo-action-head');
+      if (head) head.hidden = !canReprint;
+      const memoCount = $('#coord-memo-count');
+      if (memoCount) {
+        const span = range.from && range.to && range.from === range.to ? range.from
+          : ranged ? `${range.from || '…'} → ${range.to || '…'}` : (coordReport.month || 'this month');
+        memoCount.textContent = `${rows.length} memo${rows.length === 1 ? '' : 's'} · ${span}`;
+      }
+      const today = saudiDayOffset(0);
+      const yesterday = saudiDayOffset(-1);
+      const activeRange = !ranged ? 'clear'
+        : range.from === today && range.to === today ? 'today'
+          : range.from === yesterday && range.to === yesterday ? 'yesterday'
+            : range.from === saudiDayOffset(-6) && range.to === today ? 'week' : '';
+      $$('#coord-memo-dates [data-memo-range]').forEach((b) => b.classList.toggle('is-on', b.dataset.memoRange === activeRange));
+    }
+  }
+
+  async function loadCoordinatorReport() {
+    const month = (state.meta && state.meta.currentMonth) || '';
+    coordReport.month = month;
+    const qs = new URLSearchParams();
+    if (month) qs.set('month', month);
+    qs.set('debug', '1');
+    const [perf, prints, live] = await Promise.all([
+      api(`/company-performance?${qs.toString()}`),
+      api(`/prints?month=${encodeURIComponent(month)}`),
+      api(`/live-sheet${month ? `?month=${encodeURIComponent(month)}` : ''}`),
+    ]);
+    coordReport.rows = (perf && perf.debug) || [];
+    coordReport.days = (perf && perf.daysDist) || [];
+    coordReport.totals = (perf && perf.totals) || {};
+    coordReport.prints = ((prints && prints.prints) || []).filter((print) => print && print.kind !== 'warehouse');
+    coordReport.live = live && live.rows ? live : coordReport.live;
+    coordReport.allPrints = null;
+    if (coordReport.memoFrom || coordReport.memoTo) {
+      await setMemoRange(coordReport.memoFrom, coordReport.memoTo);
+      return;
+    }
+    renderCoordinatorReport();
+  }
+
   async function refreshView() {
     try {
       if (state.view === 'dashboard') await loadDashboard();
       if (state.view === 'live') await loadLiveSheet();
+      if (state.view === 'coordinator-report') await loadCoordinatorReport();
       if (state.view === 'my' || state.view === 'mine') await loadMy();
       if (state.view === 'targets') await loadTargets();
       if (state.view === 'assignment') await loadAssignment();
@@ -1026,7 +1823,9 @@
     if (!el.dataset.wired) wireSelBar(el);
     if (!vins.length) {
       el.classList.remove('has-sel');
-      el.innerHTML = '<span class="hint">Tick ☐ next to any VIN to keep it here while you work · then assign, unassign or remove it.</span>';
+      el.innerHTML = limitedSheet()
+        ? '<span class="hint">Tick a VIN to keep it here while you change its city or carrier.</span>'
+        : '<span class="hint">Tick ☐ next to any VIN to keep it here while you work · then assign, unassign or remove it.</span>';
       return;
     }
     el.classList.add('has-sel');
@@ -1035,7 +1834,9 @@
     const assignBtn = (name, label, extra = '') => (away.has(name)
       ? `<button type="button" class="btn sel-assign ${extra}" disabled title="${esc(name)} is on vacation">${esc(label)} 🌴</button>`
       : `<button type="button" class="btn sel-assign ${extra}" data-emp="${esc(name)}">${esc(label)}</button>`);
-    const meBtn = (state.user.role === 'employee' || state.user.role === 'hanouf')
+    const owners = new Set(vins.map((vin) => (state.selInfo[vin] || {}).employee).filter(Boolean));
+    const soleOwner = owners.size === 1 ? [...owners][0] : '';
+    const meBtn = (state.user.role === 'employee' || state.user.role === 'hanouf') && state.user.name !== soleOwner
       ? assignBtn(state.user.name, '→ Me', 'me') : '';
     el.innerHTML = `
       <div class="sel-head">
@@ -1051,14 +1852,17 @@
           <button type="button" class="sel-x" data-vin="${esc(vin)}" title="Unselect">×</button>
         </span>`;
       }).join('')}</div>
-      <div class="sel-actions">
+      ${limitedSheet() ? '' : `<div class="sel-actions">
         <span class="lbl">Assign to:</span>
+        ${['admin', 'hanouf'].includes(state.user.role)
+          ? '<button type="button" class="btn sel-assign sel-auto" data-emp="auto" title="Pick each employee with the admin auto-assign rules">⚡ Auto (rules)</button>'
+          : ''}
         ${meBtn}
-        ${others.map((n) => assignBtn(n, `→ ${n}`)).join('')}
+        ${others.filter((n) => n !== soleOwner).map((n) => assignBtn(n, `→ ${n}`)).join('')}
         <span class="sel-sep"></span>
         <button type="button" class="btn sel-unassign">Unassign</button>
         <button type="button" class="btn sel-remove">Remove from sheet</button>
-      </div>`;
+      </div>`}`;
   }
 
   function wireSelBar(el) {
@@ -1082,11 +1886,13 @@
   }
 
   function clearSelection() {
-    state.selected.clear();
+    state.selected = new Set();
+    state.selInfo = {};
     state.liveOnlySelected = false;
-    saveSelection();
+    try { localStorage.removeItem(selKey()); } catch { /* ignore */ }
     $$('tr.selected').forEach((tr) => tr.classList.remove('selected'));
-    $$('input.sel-check').forEach((cb) => { cb.checked = false; });
+    $$('input.sel-check, input.sel-all').forEach((cb) => { cb.checked = false; });
+    renderSelBars();
     state.liveFingerprint = '';
     refreshView();
   }
@@ -1095,8 +1901,11 @@
     const vins = [...state.selected];
     if (!vins.length) return;
     const n = vins.length;
+    const auto = kind === 'assign' && employee === 'auto';
     const ask = {
-      assign: `Assign ${n} VIN(s) to ${employee}?`,
+      assign: auto
+        ? `Assign ${n} VIN(s) with the auto-assign rules?\nSales advisor rule first, then Hanouf for an unlisted advisor, then the even split by sales type.`
+        : `Assign ${n} VIN(s) to ${employee}?`,
       unassign: `Unassign ${n} VIN(s)? They stay on the Live Sheet with no employee.`,
       remove: `Remove ${n} VIN(s) from the Live Sheet for everyone?\n\n${vins.join('\n')}`,
     }[kind];
@@ -1110,14 +1919,19 @@
       const fail = results.filter((r) => !r.ok);
       if (kind === 'remove') ok.forEach((r) => state.selected.delete(r.vin));
       saveSelection();
-      const verb = { assign: `assigned to ${employee}`, unassign: 'unassigned', remove: 'removed' }[kind];
-      alert(`${ok.length} VIN(s) ${verb}${fail.length
+      const verb = { assign: auto ? 'assigned by the rules' : `assigned to ${employee}`, unassign: 'unassigned', remove: 'removed' }[kind];
+      const picks = auto && ok.length ? `\n${ok.map((r) => `${r.vin} → ${r.employee}${reasonLabel(r.reason) ? ` (${reasonLabel(r.reason)})` : ''}`).join('\n')}` : '';
+      alert(`${ok.length} VIN(s) ${verb}${picks}${fail.length
         ? `\n${fail.length} skipped:\n${fail.map((f) => `${f.vin} — ${f.error}`).join('\n')}` : ''}`);
     } catch (err) {
       alert(err.message || 'Action failed');
     }
     state.liveFingerprint = '';
     refreshView();
+  }
+
+  function reasonLabel(reason) {
+    return { advisor: 'sales advisor rule', fallback: 'leftover rule', 'sales-type': 'even split' }[reason] || '';
   }
 
   // ——— Assignment (VIN numbers only · auto-split evenly by sales type) ———
@@ -1141,16 +1955,19 @@
     $('#asg-kpis').innerHTML = [
       ['Ready to assign', normal.length, normal.length ? 'warn' : 'ok'],
       ['الغاء changed', review.length, review.length ? 'bad' : ''],
-    ].map(([l, v, c]) => `<article class="kpi ${c}"><div class="lbl">${esc(l)}</div><div class="val">${esc(v)}</div></article>`).join('');
+    ].map(([l, v, c]) => kpiHtml(l, v, c)).join('');
 
     $('#asg-actions').style.display = can && d.rows.length ? '' : 'none';
     const cancelBtn = $('#asg-confirm-cancel');
     if (cancelBtn) cancelBtn.style.display = can && review.length ? '' : 'none';
     const chip = (r) => {
       const id = rowId(r);
+      const pick = r.suggestedEmployeeName
+        ? `<span class="asg-pick" title="${esc(reasonLabel(r.suggestReason))}">→ ${esc(r.suggestedEmployeeName)}${reasonLabel(r.suggestReason) ? ` · ${esc(reasonLabel(r.suggestReason))}` : ''}</span>`
+        : '<span class="asg-pick is-none">No rule matches</span>';
       const note = r.cancelChanged
-        ? `<small>الغاء changed · was ${esc(r.cancelFromCustomer || '—')} · now ${esc(r.customer || '—')}${r.suggestedEmployeeName ? ` · ${esc(r.suggestedEmployeeName)}` : ''}</small>`
-        : '';
+        ? `<small>الغاء changed · was ${esc(r.cancelFromCustomer || '—')} · now ${esc(r.customer || '—')}</small>${pick}`
+        : pick;
       return `<button type="button" class="asg-vin ${r.cancelChanged ? 'is-cancel' : ''} ${state.asgSel.has(id) ? 'selected' : ''}" data-id="${esc(id)}">${esc(r.vin)}${note}</button>`;
     };
     const reviewHost = $('#asg-review');
@@ -1199,6 +2016,7 @@
     const setVac = async (empId, on, until) => {
       const res = await api('/vacation', { method: 'PUT', json: { employeeId: empId, onVacation: on, until } });
       await loadAssignment(res);
+      if (res.autoAssigned) alert(`${res.autoAssigned} waiting VIN(s) were assigned right away with the auto-assign rules.`);
     };
     $$('.vac-cb').forEach((cb) => cb.addEventListener('change', () => {
       const date = $(`.vac-date[data-emp="${cb.dataset.emp}"]`);
@@ -1214,7 +2032,7 @@
   async function confirmAssignments() {
     const rows = (state.asg.rows || []).filter((r) => !r.cancelChanged);
     if (!rows.length) return alert('Nothing to assign. الغاء changes are assigned separately.');
-    if (!confirm(`Assign ${rows.length} VIN(s) automatically so each employee has the same number in every sales type?`)) return;
+    if (!confirm(`Assign ${rows.length} VIN(s) with the auto-assign rules?\nSales advisor rule first, then Hanouf for an unlisted advisor, then the even split by sales type.`)) return;
     const res = await api('/assignment/confirm', { method: 'POST', json: { vins: rows.map((r) => r.id || r.vin) } });
     const ok = (res.results || []).filter((r) => r.ok);
     const fail = (res.results || []).filter((r) => !r.ok);
@@ -1272,7 +2090,7 @@
       ['Team target', t.target || '—', 'info'],
       ['Team Ach%', t[pctKey] == null ? '—' : `${t[pctKey]}%`,
         t[pctKey] == null ? '' : t[pctKey] >= 100 ? 'ok' : t[pctKey] >= 70 ? 'warn' : 'bad'],
-    ].map(([l, v, c]) => `<article class="kpi ${c}"><div class="lbl">${esc(l)}</div><div class="val">${esc(v)}</div></article>`).join('');
+    ].map(([l, v, c]) => kpiHtml(l, v, c, l.includes('Ach%') ? t[pctKey] : (l === 'Delivered' && t.total ? Math.round((t.delivered / t.total) * 100) : null))).join('');
 
     const head = `<thead><tr><th>Employee</th>${types.map((s) => `<th>${esc(s)}</th>`).join('')}
       <th>Total</th><th>Delivered</th><th>Target</th><th>Ach%</th></tr></thead>`;
@@ -1281,7 +2099,7 @@
         ${types.map((s) => `<td class="num">${r.bySalesType[s] || 0}</td>`).join('')}
         <td class="num"><b>${r.total}</b></td>
         <td class="num">${r.delivered}</td>
-        <td><input type="number" min="0" step="1" class="tgt-input" data-emp="${esc(r.id)}" value="${r.target || ''}" placeholder="0" /></td>
+        <td><input type="number" min="0" step="1" class="tgt-input" data-emp="${esc(r.id)}" value="${r.target || ''}" placeholder="—" /></td>
         <td>${achCell(r[pctKey])}</td>
       </tr>`).join('');
     const foot = `<tfoot><tr><td><b>Total</b></td>
@@ -1296,11 +2114,14 @@
   async function saveTargets() {
     const targets = {};
     $$('#tgt-table .tgt-input').forEach((el) => { targets[el.dataset.emp] = el.value; });
+    if (!confirm(`Save targets for ${state.targetMonth}?`)) return;
     const res = await api('/targets', { method: 'PUT', json: { month: state.targetMonth, targets } });
     const toast = $('#tgt-save-toast');
     toast.hidden = false;
-    toast.textContent = `Saved ✓ targets for ${res.month} · ${new Date().toLocaleTimeString()}`;
-    setTimeout(() => { toast.hidden = true; }, 2500);
+    toast.classList.remove('is-error');
+    toast.textContent = `Saved ✓ targets for ${res.month}`;
+    setTimeout(() => { toast.hidden = true; }, 2000);
+    appToast(`Saved ✓ targets for ${res.month}`, 'ok');
     await loadTargets();
   }
 
@@ -1311,6 +2132,19 @@
     const prevMonthEl = $('#upload-prev-month');
     if (prevMonthEl) prevMonthEl.textContent = state.meta.previousMonth || 'last month';
     renderImports(state.meta.imports);
+    const imports = state.meta.imports || {};
+    if (state.view === 'upload') {
+      const up = imports.lastUpload;
+      $('#page-sub').textContent = up
+        ? `Last upload · ${formatLocal(up.at)} · ${up.by || ''} · ${up.filename || ''}`.trim()
+        : 'Not uploaded yet';
+    }
+    if (state.view === 'sales-raw') {
+      const raw = imports.lastSalesRaw;
+      $('#page-sub').textContent = raw
+        ? `Last Sales Raw · ${formatLocal(raw.at)} · ${raw.by || ''} · ${raw.filename || ''}`.trim()
+        : 'Not uploaded yet';
+    }
   }
 
   async function sendFile(path, file) {
@@ -1330,9 +2164,10 @@
 
   async function doUpload(file) {
     if (!file) return;
+    if (!confirm(`Upload ${file.name} as the Delivery sheet?`)) return;
     const box = $('#upload-summary');
     box.hidden = false;
-    box.innerHTML = `<p class="hint">Uploading ${esc(file.name)}…</p>`;
+    box.innerHTML = `<p class="hint">Uploading ${esc(file.name)}…</p><div class="upload-progress"><span></span></div>`;
     try {
       const { summary: s } = await sendFile('/upload', file);
       box.innerHTML = `
@@ -1358,9 +2193,10 @@
 
   async function doSalesRaw(file) {
     if (!file) return;
+    if (!confirm(`Upload ${file.name} as Sales Raw? This updates filled cells on every VIN.`)) return;
     const box = $('#sales-raw-summary');
     box.hidden = false;
-    box.innerHTML = `<p class="hint">Uploading ${esc(file.name)}…</p>`;
+    box.innerHTML = `<p class="hint">Uploading ${esc(file.name)}…</p><div class="upload-progress"><span></span></div>`;
     try {
       const { summary: s } = await sendFile('/sales-raw', file);
       box.innerHTML = `
@@ -1473,16 +2309,28 @@
     ];
     if (isManager()) kpis.push(['Total target', totalTarget, 'info']);
     $('#dash-kpis').innerHTML = kpis.map(([l, v, cls]) =>
-      `<article class="kpi ${cls}"><div class="lbl">${esc(l)}</div><div class="val">${esc(v)}</div></article>`
+      kpiHtml(l, v, cls, l.includes('Progress') ? w.progress : (l === 'Delivered' && w.assigned ? Math.round((w.completed / w.assigned) * 100) : null))
     ).join('');
 
     const by = w.byStatus;
     $('#dash-pipeline').innerHTML = [
-      ['Assigned', w.assigned],
-      ['PSFU', by.PSFU || 0],
-      ['Ready', by['جاهز للتسليم'] || 0],
-      ['Delivered', w.completed],
-    ].map(([l, n]) => `<div class="pipe-step"><strong>${esc(n)}</strong><span>${esc(l)}</span></div>`).join('');
+      ['Assigned', w.assigned, 'assigned', []],
+      ['PSFU', by.PSFU || 0, 'psfu', ['PSFU']],
+      ['Ready', by['جاهز للتسليم'] || 0, 'ready', ['جاهز للتسليم']],
+      ['Delivered', w.completed, 'delivered', ['PSFU', 'Claimed', 'تم التسليم']],
+    ].map(([l, n, step, statuses], i) =>
+      `<button type="button" class="pipe-step" data-pipe="${esc(step)}" data-statuses="${esc(statuses.join('|'))}">
+        <span class="pipe-idx">${i + 1}</span><strong>${esc(n)}</strong><span>${esc(l)}</span>
+      </button>`
+    ).join('');
+    $$('#dash-pipeline .pipe-step').forEach((b) => b.addEventListener('click', () => {
+      const statuses = String(b.dataset.statuses || '').split('|').filter(Boolean);
+      openLiveWith({
+        status: statuses,
+        employee: isManager() ? [] : [state.user.name],
+        month: state.monthFilter || '',
+      });
+    }));
 
     const mix = Object.entries(w.bySalesType).sort((a, b) => b[1] - a[1]);
     $('#dash-sales-types').innerHTML = mix.length
@@ -1498,18 +2346,16 @@
       ? `<button type="button" class="status-chip" data-status=""><div class="n">${by['']}</div><div class="l">(no status)</div></button>`
       : '');
     $$('#dash-status .status-chip').forEach((b) => b.addEventListener('click', () => {
-      if (!b.dataset.status) return;
-      state.liveFilters = {
-        ...state.liveFilters,
-        status: [b.dataset.status],
-        month: state.monthFilter || '',
+      openLiveWith({
+        status: [b.getAttribute('data-status') || ''],
         employee: isManager() ? [] : [state.user.name],
-      };
-      setView('live');
+        month: state.monthFilter || '',
+      });
     }));
 
     const roster = (state.meta && state.meta.employees) || [];
     const byEmp = {};
+    const idIndex = {};
     roster.forEach((e) => {
       byEmp[e.id] = {
         id: e.id,
@@ -1520,11 +2366,13 @@
         delivered: 0,
         bySalesType: {},
       };
+      [e.id, e.username, e.name].forEach((x) => { if (normId(x)) idIndex[normId(x)] = e.id; });
     });
     let unassigned = 0;
     (data.rows || []).forEach((r) => {
-      const id = r.ops && r.ops.assignedEmployeeId;
-      const row = byEmp[id];
+      const rawId = r.ops && r.ops.assignedEmployeeId;
+      const mapped = idIndex[normId(rawId)] || idIndex[normId(r.ops && r.ops.assignedEmployeeName)];
+      const row = mapped ? byEmp[mapped] : null;
       if (!row) { unassigned += 1; return; }
       row.total += 1;
       if (isDone(r)) row.delivered += 1;
@@ -1534,10 +2382,24 @@
     const cards = Object.values(byEmp).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
     $('#dash-employees').innerHTML = cards.map((e) => {
       const types = Object.entries(e.bySalesType).sort((a, b) => b[1] - a[1]);
+      const pct = e.total ? Math.round((e.delivered / e.total) * 100) : 0;
+      const r = 16;
+      const circ = 2 * Math.PI * r;
+      const dash = (pct / 100) * circ;
       return `<button type="button" class="emp-card ${e.onVacation ? 'is-vacation' : ''}" data-emp="${esc(e.name)}">
         <div class="emp-card-top">
-          <strong>${esc(e.name)}</strong>
-          ${e.onVacation ? `<span class="badge warn">Vacation${e.vacationUntil ? ` · ${esc(e.vacationUntil)}` : ''}</span>` : ''}
+          <span class="emp-avatar">${esc(initialsOf(e.name))}</span>
+          <div class="emp-card-who">
+            <strong>${esc(e.name)}</strong>
+            ${e.onVacation ? `<span class="badge warn">Vacation${e.vacationUntil ? ` · ${esc(e.vacationUntil)}` : ''}</span>` : ''}
+          </div>
+          <div class="emp-ring-wrap" title="${pct}% delivered">
+            <svg class="emp-ring" viewBox="0 0 40 40" aria-hidden="true">
+              <circle class="emp-ring-bg" cx="20" cy="20" r="${r}"></circle>
+              <circle class="emp-ring-fg" cx="20" cy="20" r="${r}" stroke-dasharray="${dash} ${circ}" transform="rotate(-90 20 20)"></circle>
+            </svg>
+            <b>${pct}%</b>
+          </div>
         </div>
         <div class="emp-card-got"><b>${e.total}</b><span>VIN(s) got</span></div>
         <div class="emp-card-meta">${e.delivered} delivered · ${e.total - e.delivered} remaining${isManager() ? ` · target ${targetsById[e.id] || 0}` : ''}</div>
@@ -1549,8 +2411,11 @@
       ? `<div class="emp-card is-empty"><strong>Unassigned</strong><div class="emp-card-got"><b>${unassigned}</b><span>VIN(s)</span></div></div>`
       : '');
     $$('#dash-employees .emp-card[data-emp]').forEach((b) => b.addEventListener('click', () => {
-      state.liveFilters = { ...state.liveFilters, employee: [b.dataset.emp], month: state.monthFilter || '', status: [] };
-      setView('live');
+      openLiveWith({
+        employee: [b.dataset.emp],
+        month: state.monthFilter || '',
+        status: [],
+      });
     }));
   }
 
@@ -1561,6 +2426,7 @@
 
   async function loadLiveSheet({ silent = false } = {}) {
     grid = sheetGrids.live;
+    if (!silent) paintLiveSkeleton();
     if (silent && state.liveInFlight) return;
     state.liveInFlight = true;
     const f = state.liveFilters;
@@ -1610,19 +2476,20 @@
       const byCar = data.byCarrier || {};
       chips.innerHTML = [
         `<span class="live-chip"><b>${data.total || 0}</b> VINs</span>`,
-        ...Object.keys(byEmp).map((k) => `<button type="button" class="live-chip emp-filter ${filterList(f.employee).includes(k) ? 'active' : ''}" data-emp="${esc(k)}">${esc(k)} <b>${byEmp[k]}</b></button>`),
+        ...Object.keys(byEmp).map((k) => `<button type="button" class="live-chip emp-filter ${filterList(f.employee).includes(k) ? 'active' : ''}" data-emp="${esc(k)}">${esc(k)} <b>${byEmp[k]}</b>${filterList(f.employee).includes(k) ? '<span class="chip-x" aria-hidden="true">×</span>' : ''}</button>`),
         ...Object.entries(byCar).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, n]) => {
           const key = k === '(empty)' ? '__empty__' : k;
-          return `<button type="button" class="live-chip carrier-filter ${filterList(f.carrier).includes(key) ? 'active' : ''}" data-carrier="${esc(key)}">${esc(k === '(empty)' ? 'بدون ناقل' : k)} <b>${n}</b></button>`;
+          return `<button type="button" class="live-chip carrier-filter ${filterList(f.carrier).includes(key) ? 'active' : ''}" data-carrier="${esc(key)}">${esc(k === '(empty)' ? 'بدون ناقل' : k)} <b>${n}</b>${filterList(f.carrier).includes(key) ? '<span class="chip-x" aria-hidden="true">×</span>' : ''}</button>`;
         }),
         ...Object.entries(data.bySalesType || {}).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, n]) =>
           `<span class="live-chip">${esc(k)} <b>${n}</b></span>`),
         ...Object.keys(bySt).filter((k) => k !== '(blank)').slice(0, 8).map((k) =>
-          `<button type="button" class="live-chip status-filter ${filterList(f.status).includes(k) ? 'active' : ''}" data-status="${esc(k)}">${esc(k)} <b>${bySt[k]}</b></button>`),
+          `<button type="button" class="live-chip status-filter ${filterList(f.status).includes(k) ? 'active' : ''}" data-status="${esc(k)}">${esc(k)} <b>${bySt[k]}</b>${filterList(f.status).includes(k) ? '<span class="chip-x" aria-hidden="true">×</span>' : ''}</button>`),
       ].join('');
       const toggle = (key, val) => {
         const cur = filterList(state.liveFilters[key]);
         setFilterValue(key, val, !cur.includes(val));
+        scrollSheetToStart();
       };
       $$('.status-filter', chips).forEach((b) => b.addEventListener('click', () => toggle('status', b.dataset.status)));
       $$('.emp-filter', chips).forEach((b) => b.addEventListener('click', () => toggle('employee', b.dataset.emp)));
@@ -1648,7 +2515,7 @@
     if (silent && table && ((active && active.classList && active.classList.contains('cell-edit') && table.contains(active)) || appointmentBeingEdited(table))) return;
 
     const rowKey = (r) => (r && (r.id || r.vin)) || '';
-    const cell = (r, field, type) => (r.canEdit && (field !== 'carrier' || canAssignCarrier())
+    const cell = (r, field, type) => (canEditSheetField(r, field)
       ? editableControl(rowKey(r), field, type, r.ops[field])
       : readOnlyValue(type, r.ops[field]));
 
@@ -1661,7 +2528,7 @@
       },
       { key: 'employee', label: 'Employee', html: (r) => `<b>${esc(na(r.ops.assignedEmployeeName))}</b>` },
       { key: 'status', label: 'Status', html: (r) => cell(r, 'opsStatus', 'status') },
-      { key: 'vin', label: 'VIN', html: (r) => `<button type="button" class="vin-link" data-vin="${esc(rowKey(r))}">${esc(r.vin)}</button>${r.ops && r.ops.replacementOf ? `<div class="hint">Replacement for ${esc(r.ops.replacementOf)} removed</div>` : ''}${rawChangeNote(r.ops)}` },
+      { key: 'vin', label: 'VIN', html: (r) => `<button type="button" class="vin-link" data-vin="${esc(rowKey(r))}">${esc(r.vin)}</button>${r.ops && r.ops.replacementOf ? `<div class="hint">Replacement for ${esc(r.ops.replacementOf)} removed</div>` : ''}` },
       { key: 'proforma', label: 'Proforma', html: (r) => esc(na(r.raw.proformaDate)) },
       { key: 'order', label: 'Order', html: (r) => esc(na(r.raw.salesOrder)) },
       { key: 'product', label: 'Product', html: (r) => esc(na(r.raw.product)) },
@@ -1685,7 +2552,7 @@
       { key: 'carrier', label: 'الناقل', html: (r) => cell(r, 'carrier', 'carrier') + carrierChangeNote(r.ops) },
       { key: 'notes', label: 'ملاحظات', html: (r) => cell(r, 'notes', 'notes') + noteChangeNote(r.ops) },
       { key: 'page', label: 'الصفحة', html: (r) => printPageLinks(r.ops) },
-      { key: 'updated', label: 'Updated', html: (r) => esc((r.ops.updatedAt || '').replace('T', ' ').slice(0, 19) || '—') },
+      { key: 'updated', label: 'Updated', html: (r) => esc(formatLocal(r.ops.updatedAt) || '—') },
       { key: 'by', label: 'By', html: (r) => esc(na(r.ops.updatedBy)) },
     ];
 
@@ -1694,21 +2561,30 @@
       state.liveInFlight = false;
       return;
     }
-    grid.cols = cols;
-    state.liveCols = cols;
+    const visCols = visibleCols(cols);
+    grid.cols = visCols;
+    state.liveCols = visCols;
     const cfOn = activeLiveColRules().length;
-    const frow = `<tr class="live-frow">${cols.map((c) => (c.key === 'num'
+    const frow = `<tr class="live-frow">${visCols.map((c) => (c.key === 'num'
       ? `<th class="col-num">${cfOn ? '<button type="button" class="live-cf-x" data-cf-clear title="Clear column filters">✕</button>' : ''}</th>`
       : colFilterButton(c))).join('')}</tr>`;
-    table.innerHTML = `<thead><tr class="live-hrow">${cols.map((c) => `<th class="col-${c.key}">${c.raw ? c.label : esc(c.label)}</th>`).join('')}</tr>${frow}</thead>
-      <tbody>${shown.map((r, i) => `<tr class="${statusRowClass(r.ops.opsStatus)}${isGuestYes(r) ? ' row-guest-exp' : ''}${state.selected.has(rowKey(r)) ? ' selected' : ''}" data-vin="${esc(rowKey(r))}">${cols.map((c) =>
+    const emptyMsg = (state.liveFilters.q || filterList(state.liveFilters.employee).length || filterList(state.liveFilters.status).length || filterList(state.liveFilters.carrier).length || state.liveOnlySelected)
+      ? 'No VINs match your search/filters'
+      : 'No VINs on the Live Sheet yet.';
+    table.classList.toggle('has-custom-order', !stickyLooksDefault(visCols));
+    table.innerHTML = `<thead><tr class="live-hrow">${visCols.map((c) => `<th class="col-${c.key}" data-col="${esc(c.key)}">${headCell(c)}</th>`).join('')}</tr>${frow}</thead>
+      <tbody>${shown.map((r, i) => `<tr class="${statusRowClass(r.ops.opsStatus)}${isGuestYes(r) ? ' row-guest-exp' : ''}${state.selected.has(rowKey(r)) ? ' selected' : ''}" data-vin="${esc(rowKey(r))}">${visCols.map((c) =>
         `<td class="col-${c.key}">${c.html(r, i)}</td>`).join('')}</tr>`).join('')
-        || `<tr><td colspan="${cols.length}">${state.liveOnlySelected ? 'None of the selected VINs match these filters.' : 'No VINs on the Live Sheet yet.'}</td></tr>`}</tbody>`;
+        || emptySheetRow(visCols.length, emptyMsg, 'live')}</tbody>`;
+    bindColDrag(table);
     $$('.vin-link', table).forEach((b) => b.addEventListener('dblclick', () => openVin(b.dataset.vin)));
     bindEditableCells(table);
     bindScheduleAppointments(table);
     bindSelChecks(table, shown);
     afterLiveRender(null);
+    applyDensity();
+    const clearBtn = table.querySelector('[data-clear-sheet="live"]');
+    if (clearBtn) clearBtn.addEventListener('click', clearLiveSearchFilters);
   }
 
   // ——— Live Sheet · column filters (every user) ———
@@ -1835,6 +2711,8 @@
     return (grid.cols || []).findIndex((c) => c.key === key);
   }
 
+  function fillLiveCfList() { /* column filters use the Excel menu, not a datalist */ }
+
   function applyLiveColFilters() {
     const rules = activeLiveColRules()
       .map((r) => ({ ...r, idx: liveColIndex(r.key) }))
@@ -1891,13 +2769,26 @@
     menu.id = 'excel-cf-menu';
     menu.className = 'excel-cf';
     menu.hidden = true;
-    menu.innerHTML = '<input type="search" class="excel-cf-q" placeholder="Search this list…" autocomplete="off" /><div class="excel-cf-list"></div>';
+    menu.innerHTML = '<div class="excel-cf-actions"><button type="button" class="btn" data-cf-all>Select all</button><button type="button" class="btn" data-cf-none>Clear</button></div><input type="search" class="excel-cf-q" placeholder="Search this list…" autocomplete="off" /><div class="excel-cf-list"></div><p class="excel-cf-empty" hidden>No matches</p>';
     menu.addEventListener('input', (e) => {
       const q = String(e.target.value || '').trim().toLowerCase();
       if (!e.target.classList.contains('excel-cf-q')) return;
+      let shown = 0;
       menu.querySelectorAll('.excel-cf-opt').forEach((row) => {
-        row.hidden = q ? !row.dataset.find.includes(q) : false;
+        const hit = !q || String(row.dataset.find || '').includes(q);
+        row.hidden = !hit;
+        row.classList.toggle('is-hidden', !hit);
+        if (hit) shown += 1;
       });
+      const empty = menu.querySelector('.excel-cf-empty');
+      if (empty) empty.hidden = shown > 0;
+    });
+    menu.addEventListener('click', (e) => {
+      const all = e.target.closest('[data-cf-all]');
+      const none = e.target.closest('[data-cf-none]');
+      if (!all && !none) return;
+      const boxes = [...menu.querySelectorAll('.excel-cf-opt:not(.is-hidden) input[type="checkbox"]')];
+      boxes.forEach((box) => { box.checked = !!all; box.dispatchEvent(new Event('change', { bubbles: true })); });
     });
     menu.addEventListener('change', (e) => {
       const box = e.target.closest('input[type="checkbox"]');
@@ -1936,6 +2827,8 @@
     const values = [...seen.values()].sort((a, b) => a.localeCompare(b));
     menu.dataset.cf = key;
     menu.querySelector('.excel-cf-q').value = '';
+    const emptyEl = menu.querySelector(':scope > .excel-cf-empty');
+    if (emptyEl) emptyEl.hidden = values.length > 0;
     menu.querySelector('.excel-cf-list').innerHTML = values.map((v) => `<label class="excel-cf-opt" data-find="${esc(v.toLowerCase())}"><input type="checkbox" value="${esc(v)}" data-label="${esc(v)}" ${picked.has(v.toLowerCase()) ? 'checked' : ''} /> ${esc(v)}</label>`).join('')
       || '<p class="excel-cf-empty">No values</p>';
     const r = btn.getBoundingClientRect();
@@ -1998,16 +2891,13 @@
     }
     const multi = b.rows.length > 1 || b.c1 !== b.c2;
     const nextRange = new Set();
-    if (multi) {
-      b.rows.forEach((tr) => {
-        for (let c = b.c1; c <= b.c2; c += 1) {
-          const td = tr.cells[c];
-          if (td) nextRange.add(td);
-        }
-      });
-    }
+    b.rows.forEach((tr) => {
+      for (let c = b.c1; c <= b.c2; c += 1) {
+        const td = tr.cells[c];
+        if (td) nextRange.add(td);
+      }
+    });
     const focus = (b.focusTr && b.focusTr.cells[b.focusC]) || null;
-    if (focus) nextRange.delete(focus);
     const prev = grid.selPaint || { range: new Set(), focus: null, heads: [] };
     prev.range.forEach((td) => {
       if (!nextRange.has(td)) td.classList.remove('is-range', 'is-sel');
@@ -2015,11 +2905,8 @@
     nextRange.forEach((td) => {
       if (!prev.range.has(td)) td.classList.add('is-range');
     });
-    if (prev.focus && prev.focus !== focus) prev.focus.classList.remove('is-sel', 'is-range');
-    if (focus) {
-      focus.classList.remove('is-range');
-      focus.classList.add('is-sel');
-    }
+    if (prev.focus && prev.focus !== focus) prev.focus.classList.remove('is-sel');
+    if (focus) focus.classList.add('is-sel', 'is-range');
     const head = table.tHead && table.tHead.rows[0];
     const nextHeads = [];
     if (head) {
@@ -2092,6 +2979,60 @@
     if (extend && grid.sel) grid.sel = { anchor: grid.sel.anchor, focus: point };
     else grid.sel = { anchor: point, focus: point };
     paintLiveSel();
+  }
+
+  function stickyCoverLeft(td) {
+    const table = td && td.closest('table');
+    if (!table) return 0;
+    const keys = ['num', 'employee', 'status', 'vin'];
+    const col = grid.cols && grid.cols[td.cellIndex];
+    let w = 0;
+    keys.forEach((k) => {
+      if (col && col.key === k) return;
+      const th = table.querySelector(`thead tr.live-hrow th.col-${k}`);
+      if (th && getComputedStyle(th).position === 'sticky') w += th.offsetWidth;
+    });
+    return w;
+  }
+
+  function stickyCoverTop(td) {
+    const table = td && td.closest('table');
+    if (!table || !table.tHead) return 0;
+    return table.tHead.offsetHeight || 0;
+  }
+
+  function scrollActiveCellIntoView(td) {
+    if (!td) return;
+    const wrap = td.closest('.live-sheet-wrap') || sheetScrollParent(td);
+    if (!wrap) {
+      td.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      return;
+    }
+    const stickyW = stickyCoverLeft(td);
+    const stickyH = stickyCoverTop(td);
+    const box = td.getBoundingClientRect();
+    const wrapBox = wrap.getBoundingClientRect();
+    let dx = 0;
+    let dy = 0;
+    if (box.left < wrapBox.left + stickyW + 4) dx = box.left - (wrapBox.left + stickyW + 8);
+    else if (box.right > wrapBox.right - 4) dx = box.right - wrapBox.right + 8;
+    if (box.top < wrapBox.top + stickyH + 4) dy = box.top - (wrapBox.top + stickyH + 8);
+    else if (box.bottom > wrapBox.bottom - 4) dy = box.bottom - wrapBox.bottom + 8;
+    if (dx || dy) wrap.scrollBy(dx, dy);
+  }
+
+  function moveLiveSel(dRow, dCol, extend) {
+    const rows = liveVisibleRows();
+    if (!rows.length || !grid.sel) return;
+    const rIdx = rows.findIndex((tr) => tr.dataset.vin === grid.sel.focus.vin);
+    const cIdx = liveColIndex(grid.sel.focus.key);
+    if (rIdx < 0 || cIdx < 0) return;
+    const nr = Math.max(0, Math.min(rows.length - 1, rIdx + dRow));
+    const nc = Math.max(0, Math.min((grid.cols || []).length - 1, cIdx + dCol));
+    const td = rows[nr] && rows[nr].cells[nc];
+    if (!td) return;
+    setLiveSel(td, extend);
+    scrollActiveCellIntoView(td);
   }
 
   function selectLiveColumn(idx, extend) {
@@ -2224,6 +3165,7 @@
       if (e.button !== 0) return;
       use();
       const th = e.target.closest('thead tr.live-hrow th');
+      if (e.target.closest('.col-grip')) return;
       if (th && !e.target.closest('input, label')) {
         e.preventDefault();
         selectLiveColumn(th.cellIndex, e.shiftKey);
@@ -2323,6 +3265,13 @@
 
     if (prefix === 'live') {
     document.addEventListener('keydown', (e) => {
+        if (document.querySelector('#vin-drawer-back.open')) {
+          if (String(e.key || '').toLowerCase() === 'escape') {
+            e.preventDefault();
+            closeVinDrawer();
+          }
+          return;
+        }
         const onMy = state.view === 'my' || state.view === 'mine';
         const onLive = state.view === 'live';
         if (!onMy && !onLive) return;
@@ -2330,7 +3279,6 @@
         if (!grid.sel) return;
       const active = document.activeElement;
       if (isTypingTarget(active)) return;
-      if (document.querySelector('#vin-drawer-back.open')) return;
       const k = String(e.key || '').toLowerCase();
       if ((e.ctrlKey || e.metaKey) && k === 'c') {
         e.preventDefault();
@@ -2338,6 +3286,11 @@
       } else if (k === 'escape') {
           grid.sel = null;
         paintLiveSel();
+      } else if (k === 'arrowup' || k === 'arrowdown' || k === 'arrowleft' || k === 'arrowright') {
+        e.preventDefault();
+        const dRow = k === 'arrowup' ? -1 : k === 'arrowdown' ? 1 : 0;
+        const dCol = k === 'arrowleft' ? -1 : k === 'arrowright' ? 1 : 0;
+        moveLiveSel(dRow, dCol, e.shiftKey);
       }
     });
     }
@@ -2414,6 +3367,19 @@
     if (on) cur.push(value);
     state.liveFilters[key] = cur;
     loadLiveSheet().catch((e) => alert(e.message));
+    scrollSheetToStart();
+  }
+
+  function clearLiveSearchFilters() {
+    state.liveFilters = blankLiveFilters(true);
+    syncSearchInputs('');
+    state.liveOnlySelected = false;
+    closeExcelFilter();
+    grid = sheetGrids.live;
+    grid.filters = {};
+    saveLiveColFilters();
+    loadLiveSheet().catch((e) => alert(e.message));
+    scrollSheetToStart();
   }
 
   function paintMultiFilter(id, options, selected, onToggle) {
@@ -2430,10 +3396,24 @@
       btn.classList.toggle('is-on', picked.length > 0);
     }
     if (!menu || menu.dataset.open === '1') return;
-    menu.innerHTML = options.map((o) => `<label class="multi-filter-opt"><input type="checkbox" value="${esc(o.value)}" ${picked.includes(o.value) ? 'checked' : ''} /> ${esc(o.label)}</label>`).join('')
-      || '<span class="hint">No choices</span>';
+    menu.innerHTML = `<div class="multi-filter-actions"><button type="button" class="btn" data-mf-all>Select all</button><button type="button" class="btn" data-mf-none>Clear</button></div>${
+      options.map((o) => `<label class="multi-filter-opt"><input type="checkbox" value="${esc(o.value)}" ${picked.includes(o.value) ? 'checked' : ''} /> ${esc(o.label)}</label>`).join('')
+      || '<span class="hint">No choices</span>'
+    }`;
     menu.querySelectorAll('input').forEach((el) => {
       el.addEventListener('change', () => onToggle(el.value, el.checked));
+    });
+    const allBtn = menu.querySelector('[data-mf-all]');
+    const noneBtn = menu.querySelector('[data-mf-none]');
+    if (allBtn) allBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      options.forEach((o) => { if (!picked.includes(o.value)) onToggle(o.value, true); });
+    });
+    if (noneBtn) noneBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      picked.forEach((v) => onToggle(v, false));
     });
   }
 
@@ -2446,11 +3426,23 @@
     });
     grid = sheetGrids.my;
     const own = state.view === 'mine' || !isManager();
+    const titleEl = $('#my-title');
+    const descEl = $('#my-desc');
+    const monthNote = state.liveFilters.month ? ` · ${state.liveFilters.month}` : ' · all months';
+    if (titleEl) titleEl.textContent = own ? 'My VINs' : 'All VINs';
+    if (descEl) {
+      descEl.textContent = own
+        ? `VIN numbers assigned to you${monthNote}. Edits save automatically.`
+        : `Every VIN on the sheet${monthNote}. Edit, assign, or hand over.`;
+    }
+    const monthHint = $('#my-month-hint');
+    if (monthHint) monthHint.textContent = state.liveFilters.month ? `Showing ${state.liveFilters.month}` : 'Showing all months';
+    const monthInp = $('#my-month');
+    if (monthInp && monthInp.value !== (state.liveFilters.month || '')) monthInp.value = state.liveFilters.month || '';
     const myParams = {
       q: state.myFilters.q,
       status: state.myFilters.status,
       month: state.liveFilters.month || '',
-      employee: own ? state.user.name : '',
     };
     const myKey = `my:${JSON.stringify(myParams)}`;
     const data = await fetchLive(myParams, state.liveRevFilter === myKey ? state.liveRev : '');
@@ -2465,7 +3457,8 @@
     )) {
       return;
     }
-    const w = myWorkload(data.rows || []);
+    const sourceRows = own ? (data.rows || []).filter(isMine) : (data.rows || []);
+    const w = myWorkload(sourceRows);
     const typeKpis = Object.entries(w.bySalesType).sort((a, b) => b[1] - a[1]).slice(0, 6)
       .map(([l, v]) => [l, v, 'info']);
     $('#my-kpis').innerHTML = [
@@ -2474,7 +3467,7 @@
       ['Remaining', w.remaining, 'warn'],
       ['Progress %', `${w.progress}%`, 'info'],
       ...typeKpis,
-    ].map(([l, v, c]) => `<article class="kpi ${c}"><div class="lbl">${esc(l)}</div><div class="val">${esc(v)}</div></article>`).join('');
+    ].map(([l, v, c]) => kpiHtml(l, v, c, l.includes('Progress') ? w.progress : (l === 'Completed' && w.assigned ? Math.round((w.completed / w.assigned) * 100) : null))).join('');
 
     const cols = [
       {
@@ -2485,7 +3478,7 @@
       },
       { key: 'employee', label: 'Employee', html: (r) => `<b>${esc(na(r.ops.assignedEmployeeName))}</b>` },
       { key: 'status', label: 'Status', html: (r) => (r.canEdit ? editableControl(r.vin, 'opsStatus', 'status', r.ops.opsStatus) : readOnlyValue('status', r.ops.opsStatus)) },
-      { key: 'vin', label: 'VIN', html: (r) => `<button type="button" class="vin-link" data-vin="${esc(r.vin)}">${esc(r.vin)}</button>${r.ops && r.ops.replacementOf ? `<div class="hint">Replacement for ${esc(r.ops.replacementOf)} removed</div>` : ''}${rawChangeNote(r.ops)}` },
+      { key: 'vin', label: 'VIN', html: (r) => `<button type="button" class="vin-link" data-vin="${esc(r.vin)}">${esc(r.vin)}</button>${r.ops && r.ops.replacementOf ? `<div class="hint">Replacement for ${esc(r.ops.replacementOf)} removed</div>` : ''}` },
       { key: 'proforma', label: 'Proforma', html: (r) => esc(na(r.raw.proformaDate)) },
       { key: 'order', label: 'Order', html: (r) => esc(na(r.raw.salesOrder)) },
       { key: 'product', label: 'Product', html: (r) => esc(na(r.raw.product)) },
@@ -2508,20 +3501,26 @@
       { key: 'city', label: 'مدينة الترحيل', html: (r) => (r.canEdit ? editableControl(r.vin, 'transferCity', 'city', r.ops.transferCity) : readOnlyValue('city', r.ops.transferCity)) },
       { key: 'carrier', label: 'الناقل', html: (r) => ((r.canEdit && canAssignCarrier()) ? editableControl(r.vin, 'carrier', 'carrier', r.ops.carrier) : readOnlyValue('carrier', r.ops.carrier)) + carrierChangeNote(r.ops) },
       { key: 'notes', label: 'ملاحظات', html: (r) => (r.canEdit ? editableControl(r.vin, 'notes', 'notes', r.ops.notes) : readOnlyValue('notes', r.ops.notes)) },
-      { key: 'updated', label: 'Updated', html: (r) => esc((r.ops.updatedAt || '').replace('T', ' ').slice(0, 19) || '—') },
+      { key: 'updated', label: 'Updated', html: (r) => esc(formatLocal(r.ops.updatedAt) || '—') },
       { key: 'by', label: 'By', html: (r) => esc(na(r.ops.updatedBy)) },
     ];
     if (silent && excelMenuOpen()) return;
-    grid.cols = cols;
+    const visCols = visibleCols(cols);
+    grid.cols = visCols;
     const cfOn = activeLiveColRules().length;
-    const frow = `<tr class="live-frow">${cols.map((c) => (c.key === 'num'
+    const frow = `<tr class="live-frow">${visCols.map((c) => (c.key === 'num'
       ? `<th class="col-num">${cfOn ? '<button type="button" class="live-cf-x" data-cf-clear title="Clear column filters">✕</button>' : ''}</th>`
       : colFilterButton(c))).join('')}</tr>`;
-    const empty = isManager() && state.view !== 'mine' ? 'No VINs on the sheet yet.' : 'No VINs assigned to you yet.';
-    table.innerHTML = `<thead><tr class="live-hrow">${cols.map((c) => `<th class="col-${c.key}">${c.raw ? c.label : esc(c.label)}</th>`).join('')}</tr>${frow}</thead>
-      <tbody>${w.rows.map((r, i) => `<tr class="${statusRowClass(r.ops.opsStatus)}${isGuestYes(r) ? ' row-guest-exp' : ''}${state.selected.has(r.vin) ? ' selected' : ''}" data-vin="${esc(r.vin)}">${cols.map((c) =>
+    const filtered = !!(state.myFilters.q || filterList(state.myFilters.status).length);
+    const empty = filtered
+      ? 'No VINs match your search/filters'
+      : (own ? 'No VINs assigned to you yet.' : 'No VINs on the sheet yet.');
+    table.classList.toggle('has-custom-order', !stickyLooksDefault(visCols));
+    table.innerHTML = `<thead><tr class="live-hrow">${visCols.map((c) => `<th class="col-${c.key}" data-col="${esc(c.key)}">${headCell(c)}</th>`).join('')}</tr>${frow}</thead>
+      <tbody>${w.rows.map((r, i) => `<tr class="${statusRowClass(r.ops.opsStatus)}${isGuestYes(r) ? ' row-guest-exp' : ''}${state.selected.has(r.vin) ? ' selected' : ''}" data-vin="${esc(r.vin)}">${visCols.map((c) =>
         `<td class="col-${c.key}">${c.html(r, i)}</td>`).join('')}</tr>`).join('')
-        || `<tr><td colspan="${cols.length}">${empty}</td></tr>`}</tbody>`;
+        || emptySheetRow(visCols.length, empty, 'my')}</tbody>`;
+    bindColDrag(table);
     $$('.vin-link', table).forEach((b) => b.addEventListener('dblclick', () => openVin(b.dataset.vin)));
     bindEditableCells(table);
     bindScheduleAppointments(table);
@@ -2529,6 +3528,13 @@
     $('#my-pager').innerHTML = `<span>${w.assigned} VIN(s) · all on this page</span>`;
     renderSelBars();
     afterLiveRender(null);
+    applyDensity();
+    const clearBtn = table.querySelector('[data-clear-sheet="my"]');
+    if (clearBtn) clearBtn.addEventListener('click', () => {
+      state.myFilters = { q: '', status: [] };
+      if ($('#my-q')) $('#my-q').value = '';
+      loadMy().catch((e) => alert(e.message));
+    });
   }
 
   // ——— Appointment (Ruba · Guest Exp = Yes) ———
@@ -2555,7 +3561,7 @@
         ['Guest Exp Yes', data.total || 0, ''],
         ['Need time', data.open || 0, 'warn'],
         ['Due now', data.due || 0, 'bad'],
-      ].map(([l, v, c]) => `<article class="kpi ${c}"><div class="lbl">${esc(l)}</div><div class="val">${esc(v)}</div></article>`).join('');
+      ].map(([l, v, c]) => kpiHtml(l, v, c)).join('');
     }
     const host = $('#appt-list');
     if (!host) return;
@@ -2632,18 +3638,22 @@
   }
 
   // ——— VIN drawer ———
+  function isArabic(text) {
+    return /[\u0600-\u06FF]/.test(String(text || ''));
+  }
+
   function buildDrawerHtml(v, readOnly) {
-    const ro = (label, val) => `<div class="field"><label>${esc(label)}</label><input value="${esc(na(val))}" readonly /></div>`;
+    const ro = (label, val) => `<div class="field is-ro" dir="auto"><label dir="auto">${esc(label)}</label><div class="field-value" dir="auto">${esc(na(val))}</div></div>`;
     const yn = (key, label, val) => (readOnly ? ro(label, val)
-      : `<div class="field"><label>${esc(label)}</label>
-        <div class="yn" data-yn="${key}">
-          <button type="button" class="yes ${val === 'Yes' ? 'active' : ''}" data-v="Yes">🟢 YES</button>
-          <button type="button" class="no ${val === 'No' ? 'active' : ''}" data-v="No">🔴 NO</button>
+      : `<div class="field" dir="auto"><label dir="auto">${esc(label)}</label>
+        <div class="yn" data-yn="${key}" role="group" aria-label="${esc(label)}">
+          <button type="button" class="yes ${val === 'Yes' ? 'active' : ''}" data-v="Yes" aria-pressed="${val === 'Yes'}">YES</button>
+          <button type="button" class="no ${val === 'No' ? 'active' : ''}" data-v="No" aria-pressed="${val === 'No'}">NO</button>
         </div></div>`);
     const dt = (key, label, val) => (readOnly ? ro(label, val)
-      : `<div class="field"><label>${esc(label)}</label><input type="date" data-ops="${key}" value="${esc(val || '')}" /></div>`);
+      : `<div class="field" dir="auto"><label dir="auto">${esc(label)}</label><input type="date" data-ops="${key}" value="${esc(val || '')}" /></div>`);
     const sel = (key, label, list, val, placeholder) => (readOnly ? ro(label, val)
-      : `<div class="field"><label>${esc(label)}</label>
+      : `<div class="field" dir="auto"><label dir="auto">${esc(label)}</label>
         <select data-ops="${key}"><option value="">${placeholder}</option>${list.map((s) =>
           `<option value="${esc(s)}" ${val === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></div>`);
 
@@ -2698,10 +3708,10 @@
           ${yn('trafficFeesOps', 'Traffic Fees', v.ops.trafficFeesOps)}
           ${yn('insuranceOps', 'Insurance', v.ops.insuranceOps)}
           ${dt('registrationIssueDate', 'تاريخ إصدار الاستمارة', v.ops.registrationIssueDate)}
-          ${readOnly ? ro('مدينة الترحيل', v.ops.transferCity) : `<div class="field"><label>مدينة الترحيل</label>
+          ${(readOnly && !canEditCityCarrier()) ? ro('مدينة الترحيل', v.ops.transferCity) : `<div class="field"><label>مدينة الترحيل</label>
             <input class="city-find" data-ops="transferCity" value="${esc(v.ops.transferCity || '')}" placeholder="ابحث عن مدينة…" autocomplete="off" spellcheck="false" />
           </div>`}
-          ${canAssignCarrier()
+          ${(canAssignCarrier() && (!readOnly || canEditCityCarrier()))
             ? `<div class="field"><label>الناقل</label>${String(v.ops.carrier || '').trim()
               ? `${stickyControl(v.vin, 'carrier', v.ops.carrier)}<p class="hint">Assigned once. Double-click to reassign.</p>`
               : `<select class="cell-edit" data-ops="carrier" data-field="carrier" data-vin="${esc(v.vin)}">${choiceOptionsHtml('carrier', '', true)}</select>`}</div>`
@@ -2710,30 +3720,44 @@
           ${readOnly
             ? `<div class="field"><label>ملاحظات</label><textarea readonly>${esc(v.ops.notes || '')}</textarea></div>`
             : `<div class="field"><label>ملاحظات</label><textarea data-ops="notes" rows="3">${esc(v.ops.notes || '')}</textarea></div>`}
-          <p class="hint" id="last-updated">Last updated: ${esc(v.ops.updatedAt || '—')}</p>
+          <p class="hint" id="last-updated">Last updated: ${esc(formatLocal(v.ops.updatedAt) || '—')}</p>
         </div>
       </div>`;
+  }
+
+  let drawerReturnFocus = null;
+
+  function closeVinDrawer() {
+    const back = $('#vin-drawer-back');
+    if (back) back.classList.remove('open');
+    const vin = state._drawerVin || drawerReturnFocus;
+    state._drawerVin = '';
+    flushPendingOps().catch(() => {});
+    const focusVin = drawerReturnFocus || vin;
+    drawerReturnFocus = null;
+    if (focusVin) {
+      const cell = document.querySelector(`button.vin-link[data-vin="${CSS.escape(focusVin)}"]`);
+      if (cell) {
+        try { cell.focus({ preventScroll: true }); } catch { cell.focus(); }
+      }
+    }
   }
 
   async function openVin(vin) {
     const { vehicle: v } = await api(`/vehicles/${encodeURIComponent(vin)}`);
     applyPendingToRows([v]);
     state._drawerVin = vin;
+    drawerReturnFocus = vin;
     const back = $('#vin-drawer-back');
     const drawer = $('#vin-drawer');
     const readOnly = !v.canEdit;
     drawer.innerHTML = buildDrawerHtml(v, readOnly);
     drawer.dataset.drawerVin = vin;
     back.classList.add('open');
-    const close = async () => {
-      await flushPendingOps().catch(() => {});
-      back.classList.remove('open');
-      state._drawerVin = '';
-      refreshView();
-    };
-    $('#drawer-close', drawer).onclick = () => { close().catch(() => {}); };
-    back.onclick = (e) => { if (e.target === back) close().catch(() => {}); };
-    if (readOnly) return;
+    const closeBtn = $('#drawer-close', drawer);
+    if (closeBtn) closeBtn.onclick = () => closeVinDrawer();
+    back.onclick = (e) => { if (e.target === back) closeVinDrawer(); };
+    if (readOnly && !canEditCityCarrier()) return;
 
     async function savePatch(patch, el) {
       const field = Object.keys(patch)[0];
@@ -2752,18 +3776,26 @@
         const line = $('#save-line', drawer);
         if (line) {
           line.hidden = false;
-          line.textContent = `Saved ✓ · ${new Date().toLocaleTimeString()}`;
-          setTimeout(() => { line.hidden = true; }, 2500);
+          line.classList.remove('is-error');
+          line.textContent = 'Saved ✓';
+          setTimeout(() => { line.hidden = true; }, 2000);
         }
+        appToast('Saved ✓', 'ok');
         const last = $('#last-updated', drawer);
-        if (last) last.textContent = `Last updated: ${new Date().toISOString()}`;
+        if (last) last.textContent = `Last updated: ${formatLocal(new Date().toISOString())}`;
         if (el) {
           el.classList.add('is-saved');
           setTimeout(() => el.classList.remove('is-saved'), 1200);
         }
         return true;
       } catch (err) {
-        alert(err.message || 'Save failed — entry kept locally until it syncs');
+        const line = $('#save-line', drawer);
+        if (line) {
+          line.hidden = false;
+          line.classList.add('is-error');
+          line.textContent = 'Could not save';
+        }
+        appToast(err.message || 'Could not save', 'bad');
         return false;
       }
     }
@@ -2810,8 +3842,12 @@
     });
     $$('[data-yn]', drawer).forEach((group) => {
       $$('button', group).forEach((b) => b.addEventListener('click', () => {
-        $$('button', group).forEach((x) => x.classList.remove('active'));
+        $$('button', group).forEach((x) => {
+          x.classList.remove('active');
+          x.setAttribute('aria-pressed', 'false');
+        });
         b.classList.add('active');
+        b.setAttribute('aria-pressed', 'true');
         savePatch({ [group.dataset.yn]: b.dataset.v });
       }));
     });
@@ -2878,6 +3914,9 @@
     bindLiveSheetGrid('live');
     bindLiveSheetGrid('my');
     loadDrafts();
+    loadColGroups();
+    loadColOrder();
+    applyDensity();
     startGuestTick();
     const extractBtn = $('#extract-live');
     if (extractBtn) extractBtn.hidden = !isManager();
@@ -2890,16 +3929,22 @@
       piiBox.checked = state.showCustomer;
     }
     const who = canEditAnyVin() ? 'every VIN' : 'your VINs';
-    const lockNote = canAssignCarrier()
-      ? ' Status and الناقل save on the first choice. Double-click either one to change it.'
-      : ' Status saves on the first choice. Double-click it to change.';
+    const lockNote = canEditCityCarrier() && !canEditAnyVin()
+      ? ' You can change the transfer city and the carrier company on any VIN.'
+      : (canAssignCarrier()
+        ? ' Status and الناقل save on the first choice. Double-click either one to change it.'
+        : ' Status saves on the first choice. Double-click it to change.');
     const hint = $('#live-edit-hint');
-    if (hint) hint.textContent = `${state.user.name} can edit ${who} directly on this sheet.${lockNote}`;
+    if (hint) {
+      hint.textContent = canEditCityCarrier() && !canEditAnyVin()
+        ? `${state.user.name} can change the transfer city and the carrier company on any VIN.`
+        : `${state.user.name} can edit ${who} directly on this sheet.${lockNote}`;
+    }
     if (!state.liveFilters.month && state.meta && state.meta.currentMonth) {
       state.liveFilters.month = state.meta.currentMonth;
     }
     loadAppointmentBadge().catch(() => {});
-    setView('dashboard');
+    setView(limitedSheet() ? 'coordinator-report' : 'dashboard');
     flushPendingOps().catch(() => {});
     refreshMonthClose().catch(() => {});
   }
@@ -2917,20 +3962,36 @@
 
   async function login() {
     $('#login-error').textContent = '';
+    const username = $('#login-user').value;
+    const password = $('#login-pass').value;
+    if (!String(password || '').trim()) {
+      $('#login-error').textContent = 'Enter your password';
+      $('#login-pass').focus();
+      return;
+    }
     try {
       const data = await api('/auth/login', {
         method: 'POST',
-        json: { username: $('#login-user').value, password: $('#login-pass').value },
+        json: { username, password },
       });
       if (data.user.role === 'coordinator' || data.user.role === 'admin') {
         $('#login-error').textContent = 'This page is for delivery employees. Open the coordinator page to sign in.';
         return;
       }
+      if (data.user.role === 'tracker') {
+        $('#login-error').textContent = 'This account opens the tracker page.';
+        return;
+      }
+      try { localStorage.setItem('dt_xform_last_user', username); } catch { /* ignore */ }
       setSession(data.token, data.user);
       state.user = data.user;
       showApp();
     } catch (err) {
-      $('#login-error').textContent = err.message || 'Login failed';
+      const msg = String(err.message || '');
+      if (/enter your password/i.test(msg)) $('#login-error').textContent = 'Enter your password';
+      else if (/session expired/i.test(msg)) $('#login-error').textContent = 'Session expired — sign in again';
+      else if (/invalid|wrong|password|unauthorized/i.test(msg)) $('#login-error').textContent = 'Wrong password';
+      else $('#login-error').textContent = msg || 'Login failed';
     }
   }
 
@@ -2941,10 +4002,26 @@
       `<option value="${esc(u.id)}">${esc(u.name)} (${esc(u.role)})</option>`).join('');
     $('#login-pills').innerHTML = users.map((u) =>
       `<button type="button" data-u="${esc(u.id)}">${esc(u.name)}</button>`).join('');
+    const highlightLogin = () => {
+      const cur = $('#login-user').value;
+      $$('#login-pills button').forEach((x) => x.classList.toggle('active', x.dataset.u === cur));
+    };
     $$('#login-pills button').forEach((b) => b.addEventListener('click', () => {
       $('#login-user').value = b.dataset.u;
-      $$('#login-pills button').forEach((x) => x.classList.toggle('active', x === b));
+      highlightLogin();
+      $('#login-pass').focus();
     }));
+    $('#login-user').addEventListener('change', highlightLogin);
+    try {
+      const last = localStorage.getItem('dt_xform_last_user') || '';
+      if (last && users.some((u) => u.id === last)) $('#login-user').value = last;
+    } catch { /* ignore */ }
+    highlightLogin();
+    const pass = $('#login-pass');
+    if (pass) {
+      pass.required = true;
+      if (pass.value === '1234') pass.value = '';
+    }
 
     if (getToken() && getUser()) {
       try {
@@ -2997,6 +4074,8 @@
       }
       state.showCustomer = piiBox.checked;
       sessionStorage.setItem('dtx-hanouf-pii', state.showCustomer ? '1' : '0');
+      state.liveFingerprint = '';
+      state.liveRevFilter = '';
       if (state.view === 'live') loadLiveSheet().catch(() => {});
       else if (state.view === 'my' || state.view === 'mine') loadMy().catch(() => {});
       if (state._drawerVin) openVin(state._drawerVin).catch(() => {});
@@ -3030,11 +4109,66 @@
       applyMonthClose().catch((err) => alert(err.message || 'Clear failed'));
     });
   }
+  function closeMenus() {
+    closeExcelFilter();
+    $$('.multi-filter-menu').forEach((m) => { m.hidden = true; m.dataset.open = ''; });
+    const colPop = $('#live-col-pop');
+    if (colPop) colPop.hidden = true;
+    const more = $('#top-actions-core');
+    if (more) more.classList.remove('is-open');
+  }
+
+  function renderColMenu() {
+    const pop = $('#live-col-pop');
+    if (!pop) return;
+    const order = currentColOrder();
+    pop.innerHTML = `${Object.entries(COL_GROUPS).map(([g, meta]) =>
+      `<label class="col-menu-opt"><input type="checkbox" data-col-group="${esc(g)}" ${state.colGroups && state.colGroups[g] === false ? '' : 'checked'} /> ${esc(meta.label)}</label>`
+    ).join('')}
+      <p class="col-menu-note">Column order is saved for ${esc((state.user && state.user.name) || 'you')} only. Drag a heading, or use the arrows.</p>
+      ${order.map((key, i) => `<div class="col-order-row">
+        <button type="button" class="btn col-order-btn" data-move="${esc(key)}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Move ${esc(COL_LABELS[key] || key)} earlier">↑</button>
+        <button type="button" class="btn col-order-btn" data-move="${esc(key)}" data-dir="1" ${i === order.length - 1 ? 'disabled' : ''} aria-label="Move ${esc(COL_LABELS[key] || key)} later">↓</button>
+        <span>${esc(COL_LABELS[key] || key)}</span>
+      </div>`).join('')}
+      <button type="button" class="btn col-order-reset">Reset order</button>`;
+    pop.querySelectorAll('input').forEach((el) => el.addEventListener('change', () => {
+      state.colGroups[el.dataset.colGroup] = el.checked;
+      saveColGroups();
+      state.liveFingerprint = '';
+      state.liveRevFilter = '';
+      if (state.view === 'live') loadLiveSheet().catch(() => {});
+      else if (state.view === 'my' || state.view === 'mine') loadMy().catch(() => {});
+    }));
+    pop.querySelectorAll('[data-move]').forEach((btn) => btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const orderNow = currentColOrder();
+      const from = orderNow.indexOf(btn.dataset.move);
+      const to = from + Number(btn.dataset.dir);
+      if (from < 0 || to < 0 || to >= orderNow.length) return;
+      const [item] = orderNow.splice(from, 1);
+      orderNow.splice(to, 0, item);
+      applyColOrder(orderNow).then(() => renderColMenu());
+    }));
+    const reset = pop.querySelector('.col-order-reset');
+    if (reset) reset.addEventListener('click', (e) => {
+      e.stopPropagation();
+      applyColOrder([]).then(() => renderColMenu());
+    });
+  }
+
+  $('#global-search').addEventListener('input', (e) => {
+    syncSearchInputs(e.target.value);
+    if (state.view === 'live') {
+      clearTimeout(liveQTimer);
+      liveQTimer = setTimeout(() => { loadLiveSheet(); scrollSheetToStart(); }, 250);
+    }
+  });
   $('#global-search').addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
-    state.liveFilters.q = e.target.value.trim();
-    if ($('#live-q')) $('#live-q').value = state.liveFilters.q;
+    syncSearchInputs(e.target.value.trim());
     setView('live');
+    scrollSheetToStart();
   });
   $('#dash-month').addEventListener('change', (e) => { state.monthFilter = e.target.value; loadDashboard(); });
   $('#dash-month-all').addEventListener('click', () => { state.monthFilter = ''; loadDashboard(); });
@@ -3042,14 +4176,87 @@
   let liveQTimer;
   $('#live-q').addEventListener('input', (e) => {
     clearTimeout(liveQTimer);
-    liveQTimer = setTimeout(() => { state.liveFilters.q = e.target.value.trim(); loadLiveSheet(); }, 250);
+    liveQTimer = setTimeout(() => {
+      syncSearchInputs(e.target.value.trim());
+      loadLiveSheet();
+      scrollSheetToStart();
+    }, 250);
   });
   $('#live-month').addEventListener('change', (e) => { state.liveFilters.month = e.target.value; loadLiveSheet(); });
+  const liveMonthAll = $('#live-month-all');
+  if (liveMonthAll) liveMonthAll.addEventListener('click', () => {
+    state.liveFilters.month = '';
+    if ($('#live-month')) $('#live-month').value = '';
+    loadLiveSheet();
+  });
+  const myMonth = $('#my-month');
+  if (myMonth) myMonth.addEventListener('change', (e) => {
+    state.liveFilters.month = e.target.value;
+    loadMy();
+  });
+  const myMonthAll = $('#my-month-all');
+  if (myMonthAll) myMonthAll.addEventListener('click', () => {
+    state.liveFilters.month = '';
+    if ($('#my-month')) $('#my-month').value = '';
+    loadMy();
+  });
+  const tgtMonthAll = $('#tgt-month-all');
+  if (tgtMonthAll) tgtMonthAll.addEventListener('click', () => {
+    state.targetMonth = '';
+    if ($('#tgt-month')) $('#tgt-month').value = '';
+    loadTargets().catch((err) => alert(err.message));
+  });
+  const densityBtn = $('#live-density');
+  if (densityBtn) densityBtn.addEventListener('click', () => {
+    const next = localStorage.getItem('dt_xform_density') === 'compact' ? 'comfortable' : 'compact';
+    localStorage.setItem('dt_xform_density', next);
+    applyDensity();
+  });
+  const colBtn = $('#live-col-btn');
+  if (colBtn) colBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    renderColMenu();
+    const pop = $('#live-col-pop');
+    if (pop) pop.hidden = !pop.hidden;
+  });
+  const sideToggle = $('#side-collapse');
+  if (sideToggle) sideToggle.addEventListener('click', () => {
+    $('#app').classList.toggle('nav-collapsed');
+  });
+  const topMore = $('#top-more');
+  if (topMore) topMore.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const core = $('#top-actions-core');
+    if (core) core.classList.toggle('is-open');
+  });
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && String(e.key || '').toLowerCase() === 'k') {
+      e.preventDefault();
+      const search = $('#global-search');
+      if (search) search.focus();
+    }
+    if (String(e.key || '') === 'Escape') {
+      if (document.querySelector('#vin-drawer-back.open')) {
+        e.preventDefault();
+        closeVinDrawer();
+        return;
+      }
+      closeMenus();
+    }
+  });
   document.addEventListener('mousedown', (e) => {
     if (!e.target.closest('.live-cf-btn, #excel-cf-menu')) closeExcelFilter();
   }, true);
   document.addEventListener('click', (e) => {
     if (!e.target.closest('.live-cf-btn, #excel-cf-menu')) closeExcelFilter();
+    if (!e.target.closest('#live-col-menu')) {
+      const pop = $('#live-col-pop');
+      if (pop) pop.hidden = true;
+    }
+    if (!e.target.closest('.top-actions')) {
+      const core = $('#top-actions-core');
+      if (core) core.classList.remove('is-open');
+    }
     const btn = e.target.closest('.multi-filter-btn');
     if (btn) {
       const menu = btn.parentElement.querySelector('.multi-filter-menu');
@@ -3065,6 +4272,178 @@
     $$('.multi-filter-menu').forEach((m) => { m.hidden = true; m.dataset.open = ''; });
   });
   $('#live-refresh').addEventListener('click', () => loadLiveSheet());
+  const reportPanel = $('#panel-coordinator-report');
+  if (reportPanel) {
+    reportPanel.addEventListener('click', (e) => {
+      const bar = e.target.closest('[data-report-kind]');
+      if (bar) {
+        const kind = bar.dataset.reportKind;
+        const value = bar.dataset.reportValue || '';
+        if (bar.dataset.reportLive === '1') {
+          const patch = { q: '', employee: [], status: [], carrier: [] };
+          if (kind === 'status') patch.status = [value];
+          if (kind === 'carrier') patch.carrier = value === '—' ? ['__empty__'] : [value];
+          openLiveWith(patch);
+          return;
+        }
+        if (kind === 'company') toggleCompany(value);
+        else coordReport.filter[kind] = coordReport.filter[kind] === value ? '' : value;
+        renderCoordinatorReport();
+        return;
+      }
+      const chip = e.target.closest('[data-company], [data-company-all]');
+      if (chip) {
+        if (chip.hasAttribute('data-company-all')) coordReport.filter.companies = [];
+        else toggleCompany(chip.dataset.company);
+        renderCoordinatorReport();
+        return;
+      }
+      const hit = e.target.closest('[data-finder-vin]');
+      if (hit) {
+        closeFinder();
+        openVin(hit.dataset.finderVin).catch((err) => alert(err.message || 'Could not open VIN'));
+        return;
+      }
+      const rangeBtn = e.target.closest('[data-memo-range]');
+      if (rangeBtn) {
+        const today = saudiDayOffset(0);
+        const ranges = {
+          today: [today, today],
+          yesterday: [saudiDayOffset(-1), saudiDayOffset(-1)],
+          week: [saudiDayOffset(-6), today],
+          clear: ['', ''],
+        };
+        const [from, to] = ranges[rangeBtn.dataset.memoRange] || ['', ''];
+        setMemoRange(from, to).catch((err) => alert(err.message || 'Could not load memos'));
+        return;
+      }
+      const printBtn = e.target.closest('[data-open-print]');
+      if (printBtn) {
+        openCoordinatorPage({ view: 'prints', print: printBtn.dataset.openPrint });
+        return;
+      }
+      const vinBtn = e.target.closest('[data-report-vin]');
+      if (vinBtn) openVin(vinBtn.dataset.reportVin).catch((err) => alert(err.message || 'Could not open VIN'));
+      if (e.target.id === 'coord-report-clear') {
+        coordReport.filter = { companies: [], city: '', who: '', bucket: '', q: '' };
+        const q = $('#coord-report-q');
+        if (q) q.value = '';
+        closeFinder();
+        setMemoRange('', '').catch(() => renderCoordinatorReport());
+      }
+    });
+    const exportHint = (msg) => { if ($('#coord-export-hint')) $('#coord-export-hint').textContent = msg; };
+    const exportNotes = $('#coord-export-notes');
+    if (exportNotes) exportNotes.addEventListener('click', async () => {
+      const range = memoRange();
+      const qs = new URLSearchParams();
+      if (range.from || range.to) {
+        if (range.from) qs.set('from', range.from);
+        if (range.to) qs.set('to', range.to);
+      } else if (coordReport.month) {
+        qs.set('month', coordReport.month);
+      }
+      if (coordReport.filter.companies.length) qs.set('companies', coordReport.filter.companies.join('|'));
+      const tag = range.from || range.to ? `${range.from || 'start'}_${range.to || 'now'}` : (coordReport.month || 'all');
+      exportNotes.disabled = true;
+      exportHint('Preparing the Excel file…');
+      try {
+        await downloadFile(`/export/archive?${qs.toString()}`, `DT-Delivery-Notes-${tag}.xlsx`);
+        exportHint(`Saved · ${tag}${coordReport.filter.companies.length ? ` · ${coordReport.filter.companies.join(', ')}` : ''}`);
+      } catch (err) {
+        exportHint(err.message || 'Could not export');
+      } finally {
+        exportNotes.disabled = false;
+      }
+    });
+    const exportLive = $('#coord-export-live');
+    if (exportLive) exportLive.addEventListener('click', async () => {
+      const month = coordReport.month || (state.meta && state.meta.currentMonth) || '';
+      exportLive.disabled = true;
+      exportHint('Preparing the Excel file…');
+      try {
+        await downloadFile(`/export/live-sheet${month ? `?month=${encodeURIComponent(month)}` : ''}`, `DT-Live-Sheet-${month || 'all'}.xlsx`);
+        exportHint(`Saved · Live Sheet ${month}`);
+      } catch (err) {
+        exportHint(err.message || 'Could not export');
+      } finally {
+        exportLive.disabled = false;
+      }
+    });
+    const listsToggle = $('#coord-lists-toggle');
+    const listsForm = $('#coord-lists');
+    if (listsToggle && listsForm) {
+      listsToggle.addEventListener('click', () => {
+        listsForm.hidden = !listsForm.hidden;
+        listsToggle.setAttribute('aria-expanded', listsForm.hidden ? 'false' : 'true');
+        if (!listsForm.hidden) $('#coord-list-name').focus();
+      });
+      listsForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const input = $('#coord-list-name');
+        const msg = $('#coord-list-msg');
+        const type = (listsForm.querySelector('input[name="list-type"]:checked') || {}).value || 'company';
+        const name = input.value.trim();
+        if (!name) {
+          msg.textContent = 'Type a name first.';
+          input.focus();
+          return;
+        }
+        try {
+          const data = await api('/admin/lists', { method: 'POST', json: { type, name } });
+          if (state.meta) {
+            state.meta.carriers = data.carriers || state.meta.carriers;
+            state.meta.transferCities = data.cities || state.meta.transferCities;
+          }
+          msg.textContent = `${type === 'company' ? 'Company' : 'City'} “${name}” added. It shows on the Live Sheet and the coordinator page now.`;
+          input.value = '';
+          input.focus();
+        } catch (err) {
+          msg.textContent = err.message || 'Could not add';
+        }
+      });
+    }
+    ['#coord-memo-from', '#coord-memo-to'].forEach((sel) => {
+      const input = $(sel);
+      if (input) input.addEventListener('change', () => {
+        setMemoRange($('#coord-memo-from').value, $('#coord-memo-to').value).catch((err) => alert(err.message || 'Could not load memos'));
+      });
+    });
+    const reportQ = $('#coord-report-q');
+    if (reportQ) {
+      let reportQTimer = null;
+      reportQ.addEventListener('input', () => {
+        finderIndex = -1;
+        renderFinder();
+        clearTimeout(reportQTimer);
+        reportQTimer = setTimeout(() => {
+          coordReport.filter.q = reportQ.value.trim();
+          renderCoordinatorReport();
+        }, 140);
+      });
+      reportQ.addEventListener('focus', renderFinder);
+      reportQ.addEventListener('keydown', (e) => {
+        const items = $$('#coord-report-hits [data-finder-vin]');
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          if (!items.length) return;
+          e.preventDefault();
+          finderIndex = (finderIndex + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+          renderFinder();
+        } else if (e.key === 'Enter') {
+          const pick = items[finderIndex >= 0 ? finderIndex : 0];
+          if (!pick || (finderIndex < 0 && items.length > 1)) return;
+          e.preventDefault();
+          closeFinder();
+          openVin(pick.dataset.finderVin).catch((err) => alert(err.message || 'Could not open VIN'));
+        } else if (e.key === 'Escape') {
+          closeFinder();
+        }
+      });
+      document.addEventListener('pointerdown', (e) => {
+        if (!e.target.closest('.vin-finder')) closeFinder();
+      });
+    }
+  }
 
   let myQTimer;
   $('#my-q').addEventListener('input', (e) => {
@@ -3097,5 +4476,8 @@
   wireDrop('#upload-drop', '#upload-file', doUpload);
   wireDrop('#sales-raw-drop', '#sales-raw-file', doSalesRaw);
 
-  boot().catch((e) => { $('#login-error').textContent = e.message; });
+  boot().catch((e) => {
+    const msg = String(e.message || '');
+    $('#login-error').textContent = /session expired/i.test(msg) ? '' : msg;
+  });
 })();

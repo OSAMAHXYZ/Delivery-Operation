@@ -6,8 +6,8 @@
   <title>Delivery Transformation — Delivery Employee</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=IBM+Plex+Sans:wght@500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="employee.css?v=20261209f" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="employee.css?v=20261213m" />
 </head>
 <body>
   <div class="login-screen" id="login-screen">
@@ -20,7 +20,6 @@
         </div>
       </div>
       <h1>Sign in</h1>
-      <p>Delivery employee · Live Sheet · your delivery schedule</p>
       <div class="user-pills" id="login-pills"></div>
       <div class="field">
         <label for="login-user">User</label>
@@ -28,7 +27,7 @@
       </div>
       <div class="field">
         <label for="login-pass">Password</label>
-        <input id="login-pass" type="password" value="1234" autocomplete="current-password" />
+        <input id="login-pass" type="password" required autocomplete="current-password" />
       </div>
       <button type="button" class="btn-primary" id="login-btn">Enter Delivery Transformation</button>
       <div class="login-error" id="login-error"></div>
@@ -43,9 +42,11 @@
           <strong>TOYOTA</strong>
           <span>Delivery Transformation</span>
         </div>
+        <button type="button" class="side-collapse" id="side-collapse" title="Collapse menu" aria-label="Collapse menu">‹</button>
       </div>
       <nav class="nav" id="side-nav"></nav>
       <div class="side-user">
+        <span class="side-user-avatar" id="side-user-avatar">?</span>
         <div>
           <strong id="side-name">—</strong>
           <span id="side-role">—</span>
@@ -61,17 +62,20 @@
           <p class="sub" id="page-sub">Delivery Control Tower</p>
         </div>
         <div class="top-actions">
-          <div class="raw-status-pill is-empty" id="raw-status-pill" title="Last Sales Raw update (shared by everyone)">
-            <span class="raw-status-label">Sales Raw</span>
-            <strong id="raw-status-time">—</strong>
+          <button type="button" class="btn top-more" id="top-more" aria-label="More actions">⋯</button>
+          <div class="top-actions-core" id="top-actions-core">
+            <div class="raw-status-pill is-empty" id="raw-status-pill" title="Last Sales Raw update (shared by everyone)">
+              <span class="raw-status-label">Sales Raw</span>
+              <strong id="raw-status-time">—</strong>
+            </div>
+            <input type="search" class="top-search" id="global-search" placeholder="Search VIN / order / product…  Ctrl+K" />
+            <label class="pii-toggle" id="pii-toggle" hidden>
+              <input type="checkbox" id="pii-show" />
+              <span>Customer · Invoice owner · Phone</span>
+            </label>
+            <button type="button" class="btn" id="extract-live" hidden>Extract Live Sheet</button>
+            <button type="button" class="btn" id="refresh-btn">Refresh</button>
           </div>
-          <input type="search" class="top-search" id="global-search" placeholder="Search VIN / order / product…" />
-          <label class="pii-toggle" id="pii-toggle" hidden>
-            <input type="checkbox" id="pii-show" />
-            <span>Customer · Invoice owner · Phone</span>
-          </label>
-          <button type="button" class="btn" id="extract-live" hidden>Extract Live Sheet</button>
-          <button type="button" class="btn" id="refresh-btn">Refresh</button>
         </div>
       </header>
 
@@ -97,6 +101,10 @@
             <button type="button" class="btn" id="dash-month-all">All months</button>
             <span class="hint" id="dash-month-hint"></span>
           </div>
+          <details class="how-works">
+            <summary>How this works</summary>
+            <p>Counts follow the month rule: PSFU, Claimed, and تم التسليم stay in the month they were set. Click a status tile, employee card, or pipeline step to open that filter on the Live Sheet.</p>
+          </details>
           <div class="kpi-row" id="dash-kpis"></div>
           <div class="card">
             <h2>Employees</h2>
@@ -137,6 +145,7 @@
                   Month
                   <input type="month" id="live-month" title="PSFU, Claimed, and تم التسليم stay in their month. Other statuses are in this month." />
                 </label>
+                <button type="button" class="btn" id="live-month-all">All months</button>
                 <input type="search" id="live-q" placeholder="Search VIN / order / product…" />
                 <div class="multi-filter" id="live-employee-filter">
                   <button type="button" class="multi-filter-btn" data-empty="All employees">All employees</button>
@@ -150,9 +159,18 @@
                   <button type="button" class="multi-filter-btn" data-empty="All statuses">All statuses</button>
                   <div class="multi-filter-menu" hidden></div>
                 </div>
+                <div class="col-menu" id="live-col-menu">
+                  <button type="button" class="btn" id="live-col-btn">Columns</button>
+                  <div class="col-menu-pop" id="live-col-pop" hidden></div>
+                </div>
+                <button type="button" class="btn" id="live-density" aria-pressed="false">Compact</button>
                 <button type="button" class="btn" id="live-refresh">Refresh now</button>
               </div>
             </div>
+            <details class="how-works">
+              <summary>How this works</summary>
+              <p>Click a cell, drag or Shift+click a range, then Ctrl+C to copy. Double-click a VIN to open the drawer. Column filters work like Excel. Edits autosave.</p>
+            </details>
             <div class="live-chip-row" id="live-chips"></div>
             <p class="hint" id="live-edit-hint">You can edit your own VINs directly on this sheet · every change is saved automatically and kept after refresh or logout.</p>
             <p class="hint live-save-toast" id="live-save-toast" hidden></p>
@@ -170,14 +188,115 @@
           </div>
         </section>
 
-        <!-- MY VINS -->
+        <section class="panel" id="panel-coordinator-report">
+          <div class="saeed-report-head">
+            <div>
+              <h2>Report</h2>
+              <p class="hint" id="coord-report-meta">This month’s coordinator assignments and the Live Sheet.</p>
+            </div>
+            <div class="saeed-report-tools">
+              <div class="vin-finder">
+                <input type="search" id="coord-report-q" placeholder="Search any VIN, or company, city, coordinator" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="coord-report-hits" />
+                <div class="vin-finder-pop" id="coord-report-hits" role="listbox" hidden></div>
+              </div>
+              <button type="button" class="btn" id="coord-report-clear">Clear</button>
+            </div>
+          </div>
+          <div class="report-actions" id="coord-report-actions" hidden>
+            <button type="button" class="btn" id="coord-export-notes" title="Delivery notes with the companies and dates chosen below">Excel · delivery notes</button>
+            <button type="button" class="btn" id="coord-export-live">Excel · Live Sheet</button>
+            <button type="button" class="btn btn-primary" id="coord-lists-toggle" aria-expanded="false" aria-controls="coord-lists">Add company or city</button>
+            <span class="hint" id="coord-export-hint"></span>
+          </div>
+          <form class="report-lists" id="coord-lists" hidden>
+            <div class="report-lists-type" role="radiogroup" aria-label="What to add">
+              <label><input type="radio" name="list-type" value="company" checked /> Carrier company</label>
+              <label><input type="radio" name="list-type" value="city" /> City</label>
+            </div>
+            <input type="text" id="coord-list-name" placeholder="Type the name" autocomplete="off" maxlength="80" />
+            <button type="submit" class="btn btn-primary">Add</button>
+            <span class="hint" id="coord-list-msg" role="status"></span>
+          </form>
+          <div class="company-chips" id="coord-report-companies" aria-label="Filter by carrier company"></div>
+          <div class="kpi-row" id="coord-report-kpis"></div>
+          <div class="saeed-report-grid">
+            <div class="card">
+              <h2>Carrier companies</h2>
+              <div id="coord-chart-company" class="bar-chart"></div>
+            </div>
+            <div class="card">
+              <h2>Cities</h2>
+              <div id="coord-chart-city" class="bar-chart"></div>
+            </div>
+            <div class="card">
+              <h2>Days to sale</h2>
+              <div id="coord-chart-days" class="saeed-days"></div>
+            </div>
+            <div class="card">
+              <h2>Coordinators</h2>
+              <div id="coord-chart-who" class="bar-chart"></div>
+            </div>
+          </div>
+          <div class="saeed-report-grid">
+            <div class="card">
+              <h2>Live Sheet by status</h2>
+              <p class="hint">Click a status to open it on the Live Sheet.</p>
+              <div id="coord-chart-status" class="bar-chart"></div>
+            </div>
+            <div class="card">
+              <h2>Live Sheet by carrier</h2>
+              <p class="hint">Click a carrier to open those VINs on the Live Sheet.</p>
+              <div id="coord-chart-carrier" class="bar-chart"></div>
+            </div>
+          </div>
+          <div class="card">
+            <h2 id="coord-detail-title">VINs in this report</h2>
+            <p class="hint" id="coord-detail-meta"></p>
+            <div class="table-wrap">
+              <table class="data">
+                <thead><tr><th>VIN</th><th>Carrier company</th><th>City</th><th>Coordinator</th><th>Status</th><th>Days</th><th>Assigned</th></tr></thead>
+                <tbody id="coord-detail-body"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="card">
+            <h2>Printed memos</h2>
+            <div class="memo-date-filter" id="coord-memo-dates">
+              <label>From <input type="date" id="coord-memo-from" /></label>
+              <label>To <input type="date" id="coord-memo-to" /></label>
+              <button type="button" class="memo-date-quick" data-memo-range="today">Today</button>
+              <button type="button" class="memo-date-quick" data-memo-range="yesterday">Yesterday</button>
+              <button type="button" class="memo-date-quick" data-memo-range="week">Last 7 days</button>
+              <button type="button" class="memo-date-quick" data-memo-range="clear">This month</button>
+              <span class="hint" id="coord-memo-count"></span>
+            </div>
+            <div class="table-wrap">
+              <table class="data">
+                <thead><tr><th>Memo</th><th>Coordinator</th><th>Carrier company</th><th>City</th><th>VINs</th><th>When</th><th id="coord-memo-action-head" hidden></th></tr></thead>
+                <tbody id="coord-memo-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- MY VINS / ALL VINS -->
         <section class="panel" id="panel-my">
           <div class="kpi-row" id="my-kpis"></div>
           <div class="card">
-            <h2>My delivery schedule</h2>
-            <p class="hint">The same month as the Live Sheet. Each person sees the VINs assigned to them. Edits save automatically. On a Guest Exp VIN, set the appointment date and time here.</p>
+            <h2 id="my-title">My VINs</h2>
+            <p class="hint" id="my-desc">VIN numbers assigned to you. Edits save automatically.</p>
+            <details class="how-works">
+              <summary>How this works</summary>
+              <p>The same month rule as the Live Sheet. Guest Exp VINs show an appointment timer. Double-click a VIN for the full drawer.</p>
+            </details>
             <div id="my-save-toast" class="save-toast" hidden>Saved ✓</div>
             <div class="toolbar" id="my-toolbar">
+              <label class="month-filter-label">
+                Month
+                <input type="month" id="my-month" />
+              </label>
+              <button type="button" class="btn" id="my-month-all">All months</button>
+              <span class="hint" id="my-month-hint"></span>
               <input type="search" id="my-q" placeholder="Search VIN / order / product…" />
               <div class="multi-filter" id="my-status-filter">
                 <button type="button" class="multi-filter-btn" data-empty="All statuses">All statuses</button>
@@ -205,12 +324,15 @@
             <div class="card-head">
               <div>
                 <h2>Today's VINs</h2>
-                <p class="hint" id="asg-hint">
-                  Unique Sales Raw VINs with a <b>Proforma Date (column P)</b> and <b>no Invoice Date (column V)</b>,
-                  that are not already on the system.
-                  Sales advisors set in admin go to that employee. Bank orders stay off the blocked employees.
-                  Anything still not assigned goes to the leftover employee. The rest are split so everyone has the <b>same number in each sales type</b>.
-                </p>
+                <details class="how-works">
+                  <summary>How this works</summary>
+                  <p id="asg-hint">
+                    Unique Sales Raw VINs with a <b>Proforma Date (column P)</b> and <b>no Invoice Date (column V)</b>,
+                    that are not already on the system.
+                    Sales advisors set in admin go to that employee. Bank orders stay off the blocked employees.
+                    Anything still not assigned goes to the leftover employee. The rest are split so everyone has the <b>same number in each sales type</b>.
+                  </p>
+                </details>
               </div>
             </div>
             <div class="toolbar asg-actions" id="asg-actions">
@@ -239,6 +361,7 @@
               <input type="month" id="tgt-month" />
             </label>
             <button type="button" class="btn" id="tgt-month-now">This month</button>
+            <button type="button" class="btn" id="tgt-month-all">All months</button>
             <label class="month-filter-label">
               Ach% based on
               <select id="tgt-basis">
@@ -251,10 +374,13 @@
           <div class="kpi-row" id="tgt-kpis"></div>
           <div class="card">
             <h2>Team performance vs target</h2>
-            <p class="hint">
-              VINs per employee by <b>Sales Type</b> (by Proforma Date month) · type a <b>Target</b> for each employee
-              and press <b>Save targets</b> · Ach% = count ÷ target.
-            </p>
+            <details class="how-works" open>
+              <summary>How this works</summary>
+              <p class="hint">
+                VINs per employee by <b>Sales Type</b>. A Claimed VIN counts in its claim month (same month rule as the Live Sheet, not Proforma Date).
+                Type a <b>Target</b> for each employee and press <b>Save targets</b> · Ach% = count ÷ target.
+              </p>
+            </details>
             <div id="tgt-save-toast" class="save-toast" hidden>Saved ✓</div>
             <div class="table-wrap"><table class="data tgt-table" id="tgt-table"></table></div>
             <div class="toolbar" style="margin-top:12px">
@@ -268,16 +394,19 @@
         <section class="panel" id="panel-upload">
           <div class="card">
             <h2>Upload VINs</h2>
-            <p class="hint">
-              Upload the <b>Delivery sheet</b> Excel. Every VIN whose <b>Proforma Date</b> is in
-              <b id="upload-month">this month</b> or <b id="upload-prev-month">last month</b> is added.
-              Last month’s proforma is not skipped. A second sale of the same VIN is kept, so the total matches the file.
-              A <b>Printed VINs / coordinator</b> sheet in the same file is read as delivery notes. Admin sees them by company, and the coordinator no longer sees those cars.
-              Older rows are skipped.
-              <b>PIC</b> assigns the employee. Existing employee entries (status, dates…) are never overwritten.
-              An <b>Extract Live Sheet</b> file can be uploaded here and will be read back.
-              الناقل is assigned on the Live Sheet by Hanouf or Rasha only — the coordinator's memo uses that company.
-            </p>
+            <details class="how-works">
+              <summary>How this works</summary>
+              <p class="hint">
+                Upload the <b>Delivery sheet</b> Excel. Every VIN whose <b>Proforma Date</b> is in
+                <b id="upload-month">this month</b> or <b id="upload-prev-month">last month</b> is added.
+                Last month’s proforma is not skipped. A second sale of the same VIN is kept, so the total matches the file.
+                A <b>Printed VINs / coordinator</b> sheet in the same file is read as delivery notes. Admin sees them by company, and the coordinator no longer sees those cars.
+                Older rows are skipped.
+                <b>PIC</b> assigns the employee. Existing employee entries (status, dates…) are never overwritten.
+                An <b>Extract Live Sheet</b> file can be uploaded here and will be read back.
+                الناقل is assigned on the Live Sheet by Hanouf or Rasha only — the coordinator's memo uses that company.
+              </p>
+            </details>
             <div class="raw-status-card">
               <div class="lbl">Last VIN upload</div>
               <div class="val" id="upload-last">Not uploaded yet</div>
@@ -295,11 +424,14 @@
         <section class="panel" id="panel-sales-raw">
           <div class="card">
             <h2>Upload Sales Raw</h2>
-            <p class="hint">
-              Upload <b>Sales Raw Data</b> to refresh vehicle details (Product, Order, Sales Type, S/A, Owner, Customer,
-              GT / Vehicle Location, Phone) on <b>every VIN</b>, any month. A الغاء VIN that is gone from the file has its imported columns cleared.
-              A الغاء VIN that changed to another customer stays for review on Assignment, then you assign it the same way. Duplicate VIN numbers are kept when the data is different.
-            </p>
+            <details class="how-works">
+              <summary>How this works</summary>
+              <p class="hint">
+                Upload <b>Sales Raw Data</b> to refresh vehicle details (Product, Order, Sales Type, S/A, Owner, Customer,
+                GT / Vehicle Location, Phone) on <b>every VIN</b>, any month. A الغاء VIN that is gone from the file has its imported columns cleared.
+                A الغاء VIN that changed to another customer stays for review on Assignment, then you assign it the same way. Duplicate VIN numbers are kept when the data is different.
+              </p>
+            </details>
             <div class="raw-status-card">
               <div class="lbl">Last Sales Raw update</div>
               <div class="val" id="sales-raw-last">Not uploaded yet</div>
@@ -336,11 +468,14 @@
           <div class="kpi-row" id="appt-kpis"></div>
           <div class="card">
             <h2>Appointment</h2>
-            <p class="hint">
-              Every VIN marked <b>Guest Exp = Yes</b> by anyone lands here.
-              Set the date, time, and a short note so you can organize your visits.
-              The countdown is shown to everyone on the Live Sheet.
-            </p>
+            <details class="how-works">
+              <summary>How this works</summary>
+              <p class="hint">
+                Every VIN marked <b>Guest Exp = Yes</b> by anyone lands here.
+                Set the date, time, and a short note so you can organize your visits.
+                The countdown is shown to everyone on the Live Sheet.
+              </p>
+            </details>
             <div id="appt-list" class="appt-list"></div>
           </div>
         </section>
@@ -351,8 +486,9 @@
   <div class="modal-back" id="vin-drawer-back">
     <div class="drawer" id="vin-drawer"></div>
   </div>
+  <div class="app-toasts" id="app-toasts" aria-live="polite"></div>
 
-  <script src="shared.js?v=20261003scope2"></script>
-  <script src="employee.js?v=20261209f"></script>
+  <script src="shared.js?v=20261212a"></script>
+  <script src="employee.js?v=20261213n"></script>
 </body>
 </html>

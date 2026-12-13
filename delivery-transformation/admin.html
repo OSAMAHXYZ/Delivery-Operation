@@ -7,8 +7,9 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="admin.css?v=20261130l" />
-  <link rel="stylesheet" href="admin-layout.css?v=20261202b" />
+  <link rel="stylesheet" href="admin-layout.css?v=20261213d" />
   <link rel="stylesheet" href="ui-theme.css?v=20261130y" />
+  <link rel="stylesheet" href="delivery-theme-v2.css?v=20261213a" />
 </head>
 <body class="lx dt-ui">
   <div class="collector-gate" id="collector-gate">
@@ -54,9 +55,11 @@
       <button type="button" class="tab-btn" data-tab="assign">Auto assign</button>
       <button type="button" class="tab-btn" data-tab="weights">KPI weights</button>
       <button type="button" class="tab-btn" data-tab="passwords">Passwords</button>
+      <button type="button" class="tab-btn" data-tab="users">Users</button>
       <p class="lx-nav-label">Other pages</p>
       <a href="coordinator.html">Coordinator</a>
       <a href="employee.html">Employee</a>
+      <a href="tracker.html">Tracker</a>
     </nav>
     <div class="lx-side-foot">
       <span id="who" class="badge">—</span>
@@ -100,16 +103,6 @@
           <p id="vsnd-month-label">—</p>
         </div>
         <div class="lx-dash-tools">
-          <div class="vsnd-controls">
-            <label class="vsnd-month-pick">
-              <span class="vsnd-cal-ico" aria-hidden="true">📅</span>
-              <input type="month" id="sla-month" />
-            </label>
-            <div class="vsnd-nav">
-              <button type="button" class="vsnd-nav-btn" id="vsnd-prev" title="Previous month">‹</button>
-              <button type="button" class="vsnd-nav-btn" id="vsnd-next" title="Next month">›</button>
-            </div>
-          </div>
           <div class="vsnd-dash-actions">
             <span class="vsnd-updated">Last Update <b id="vsnd-updated">—</b></span>
             <button type="button" class="btn vsnd-refresh" id="vsnd-refresh">↻ Refresh</button>
@@ -125,11 +118,11 @@
       </div>
 
       <div class="lx-board">
-        <div class="card vsnd-card vsnd-schedule-card lx-b-sched" id="vsnd-card" data-wide-title="VSND Schedule" data-wide-sub="Unique VINs by Proforma date × current status · cell colour from live SLA conditions">
+        <div class="card vsnd-card vsnd-schedule-card lx-b-sched" id="vsnd-card" data-wide-title="VSND Schedule" data-wide-sub="Every status with a Proforma date this month, including CLAIMED. Not Delivered counts only open VINs.">
           <div class="vsnd-sched-head">
             <div>
               <h2 id="vsnd-sched-title">VSND Schedule</h2>
-              <p class="hint">Unique VINs by Proforma date × current status · cell colour from live SLA conditions</p>
+              <p class="hint">Unique VINs by Proforma date × current status. This grid counts every status, including CLAIMED. Not Delivered and VSND by Status count only open VINs: Proforma in this month, no invoice, and not CLAIMED, PSFU, or تم التسليم.</p>
             </div>
             <div class="vsnd-legend">
               <span><i class="lg-ok"></i> On track</span>
@@ -202,7 +195,7 @@
 
       <div class="card" id="emp-card">
         <div id="emp-list-view">
-          <h2>4 · Delivery Employee Performance</h2>
+          <h2>3 · Delivery Employee Performance</h2>
           <p class="hint">Green = MTD VINs toward target · Red = still needed to hit target · Ach% = MTD ÷ target (can exceed 100%). Click an employee for Overall KPI.</p>
           <div class="toolbar">
             <label class="month-filter-label">Month <input type="month" id="emp-month" /></label>
@@ -252,7 +245,7 @@
       </div>
 
       <div class="card">
-        <h2>3 · Companies by city</h2>
+        <h2>4 · Companies by city</h2>
         <p class="hint">Company name + cars printed in the selected month. Click to see the city split and VINs.</p>
         <div id="city-chart" class="chart-list"></div>
       </div>
@@ -307,6 +300,7 @@
         <div class="toolbar" style="margin-top:10px">
           <input id="aa-type-new" placeholder="Add a sales type…" />
           <button type="button" class="btn" id="aa-type-add">Add</button>
+          <span class="hint" id="aa-type-err"></span>
         </div>
       </div>
       <div class="card" style="margin-bottom:14px">
@@ -317,6 +311,7 @@
           <datalist id="aa-advisor-list"></datalist>
           <select id="aa-advisor-emp"></select>
           <button type="button" class="btn" id="aa-advisor-add">Add rule</button>
+          <span class="hint" id="aa-advisor-err"></span>
         </div>
         <div class="table-wrap" style="margin-top:10px">
           <table class="data">
@@ -333,6 +328,7 @@
           <datalist id="aa-type-list"></datalist>
           <select id="aa-ex-emp"></select>
           <button type="button" class="btn" id="aa-ex-add">Block</button>
+          <span class="hint" id="aa-ex-err"></span>
         </div>
         <div class="table-wrap" style="margin-top:10px">
           <table class="data">
@@ -384,7 +380,7 @@
         </div>
         <p class="hint" id="weight-error"></p>
         <div class="toolbar" style="margin-top:12px">
-          <button type="button" class="btn-primary" id="weight-save">Save</button>
+          <button type="button" class="btn-primary" id="weight-save" disabled>Save</button>
           <span class="hint" id="weight-hint">Dashboard uses the new weights immediately after save.</span>
         </div>
       </div>
@@ -468,11 +464,11 @@
         <form id="give-form" class="give-form">
           <div class="field">
             <label for="give-vins">VIN numbers</label>
-            <textarea id="give-vins" class="give-box" rows="6" placeholder="One VIN per line, or separated by commas" required></textarea>
+            <textarea id="give-vins" class="give-box" rows="6" placeholder="One VIN per line, or separated by commas"></textarea>
           </div>
           <div class="field">
             <label for="give-employee">Assign to</label>
-            <select id="give-employee" required></select>
+            <select id="give-employee"></select>
           </div>
           <label class="hint" style="display:flex;gap:8px;align-items:center">
             <input type="checkbox" id="give-guest" />
@@ -484,7 +480,11 @@
       </div>
       <div class="card">
         <h2>Waiting from Sales Raw</h2>
-        <p class="hint">Choosing an employee assigns that VIN immediately. The suggested name comes from the auto-assign rules. This list is this month and last month.</p>
+        <p class="hint">The suggested employee comes from the Auto assign rules. Assign suggested applies that choice to every waiting VIN. You can still pick someone else in the row.</p>
+        <div class="toolbar" style="margin:8px 0">
+          <button type="button" class="btn-primary" id="give-auto">Assign suggested</button>
+          <span class="hint" id="give-auto-hint"></span>
+        </div>
         <div class="table-wrap">
           <table class="data" id="give-pending">
             <thead><tr><th>VIN</th><th>Sales type</th><th>S/A</th><th>Proforma</th><th>Suggested</th><th>Assign to</th></tr></thead>
@@ -505,7 +505,7 @@
     <section class="panel-tab" id="tab-vins">
       <section class="hero">
         <h1>All delivery details</h1>
-        <p>Live Sheet VINs for the selected month only. Change the month in the top bar to open another month.</p>
+        <p>Live Sheet VINs filed on the selected month (sheet month). VSND charts count Proforma date instead, so a VIN kept on another month can appear there and not here. Change the month in the top bar to open another month.</p>
       </section>
 
       <div class="kpi-row" id="kpis"></div>
@@ -601,7 +601,7 @@
           <option value="active">Active</option>
           <option value="inactive">Inactive</option>
         </select>
-        <button type="button" class="btn" id="org-retry">Retry last RTL sync</button>
+        <button type="button" class="btn" id="org-retry" title="Retry the last retail stock file. RTL is that file’s name, not a typo.">Retry last RTL sync</button>
       </div>
       <div class="table-wrap"><table class="data" id="org-cities"></table></div>
       <div class="table-wrap"><table class="data" id="org-companies"></table></div>
@@ -655,6 +655,47 @@
       <p class="hint" id="list-hint">Only the collector can add or edit these lists.</p>
     </section>
 
+    <section class="panel-tab" id="tab-users">
+      <section class="hero">
+        <h1>Users</h1>
+        <p>Add a person and choose which page they can open. Tracker is already created: username <b>tracker</b>, password <b>1234</b> until you change it on the Passwords tab. That page shows each coordinator’s progress and a read-only Live Sheet. Saeed is already created on the employee page: username <b>saeed</b>, password <b>1234</b>. He sees the Live Sheet and the Coordinator report, and can change the transfer city and carrier company on any VIN. He can also print any delivery note on the Coordinator page and reprint it with edits at any time. Every reprint shows in Archive with each field that changed.</p>
+      </section>
+      <div class="card" style="max-width:720px">
+        <h2>New user</h2>
+        <p class="hint" id="user-hint">Choose at least one page.</p>
+        <div class="toolbar" style="margin-top:12px">
+          <label class="month-filter-label">Name
+            <input id="user-name" type="text" autocomplete="off" placeholder="Name they see" />
+          </label>
+          <label class="month-filter-label">Username
+            <input id="user-id" type="text" autocomplete="off" placeholder="letters and numbers" />
+          </label>
+          <label class="month-filter-label">Password
+            <input id="user-pass" type="text" autocomplete="off" placeholder="At least 4 characters" />
+          </label>
+        </div>
+        <div class="aa-checks" id="user-pages" style="margin-top:12px">
+          <label><input type="checkbox" id="user-page-employee" /> Employee page</label>
+          <label><input type="checkbox" id="user-page-coordinator" /> Coordinator page</label>
+          <label><input type="checkbox" id="user-page-tracker" /> Tracker page</label>
+        </div>
+        <button type="button" class="btn-primary" id="user-save" style="margin-top:12px">Add user</button>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h2>Who can sign in</h2>
+        <div style="overflow-x:auto">
+          <table class="data" id="user-table">
+            <thead>
+              <tr><th>Name</th><th>Username</th><th>Pages</th><th></th></tr>
+            </thead>
+            <tbody id="user-body">
+              <tr><td colspan="4">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <section class="panel-tab" id="tab-passwords">
       <section class="hero">
         <h1>Passwords</h1>
@@ -701,6 +742,6 @@
   <script src="shared.js?v=20261003scope2"></script>
   <script src="live.js?v=20261130i"></script>
   <script src="admin-insights.js?v=20261202c"></script>
-  <script src="admin.js?v=20261203a"></script>
+  <script src="admin.js?v=20261213m"></script>
 </body>
 <

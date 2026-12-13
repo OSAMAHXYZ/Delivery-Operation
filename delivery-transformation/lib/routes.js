@@ -86,9 +86,15 @@ function canManageAppointments(sessionUser, extraIds) {
   return !!(extraIds && extraIds.has(id));
 }
 
+let extraUsersRef = () => [];
+
 function userRecord(sessionUser) {
   if (!sessionUser) return null;
-  return USERS.find((x) => x.id === sessionUser.userId || x.id === sessionUser.id) || null;
+  const id = sessionUser.userId || sessionUser.id;
+  const built = USERS.find((x) => x.id === id);
+  if (built) return built;
+  const extras = extraUsersRef();
+  return extras.find((x) => x.id === id) || null;
 }
 
 /** Coordinator page + print / attendance. Ruba stays an employee on employee.html. */
@@ -107,9 +113,15 @@ function canInventory(sessionUser) {
 /** Only Hanouf and Rasha assign الناقل (carrier company) on the Live Sheet. */
 const CARRIER_ASSIGNERS = new Set(['hanouf', 'rasha']);
 
+function canEditCityCarrier(sessionUser) {
+  const rec = userRecord(sessionUser);
+  return !!(rec && rec.canEditCityCarrier);
+}
+
 function canAssignCarrier(sessionUser) {
   if (!sessionUser) return false;
-  return CARRIER_ASSIGNERS.has(String(sessionUser.userId || sessionUser.id || '').trim().toLowerCase());
+  if (CARRIER_ASSIGNERS.has(String(sessionUser.userId || sessionUser.id || '').trim().toLowerCase())) return true;
+  return canEditCityCarrier(sessionUser);
 }
 
 function publicUserFlags(sessionUser, extraIds) {
@@ -120,6 +132,8 @@ function publicUserFlags(sessionUser, extraIds) {
     canCoordinate: canCoordinate(sessionUser),
     canInventory: canInventory(sessionUser),
     canAssignCarrier: canAssignCarrier(sessionUser),
+    canEditCityCarrier: canEditCityCarrier(sessionUser),
+    sheetViews: canEditCityCarrier(sessionUser) ? ['live', 'coordinator-report'] : [],
     canManage: isManager(sessionUser),
   };
 }
@@ -235,6 +249,62 @@ function canEditVehicle(v, viewer) {
   return false;
 }
 
+const PRINT_FIELD_LABELS = [
+  ['doc_date', 'Date'],
+  ['invoice_number', 'Invoice'],
+  ['dep_hour', 'Departure hour'],
+  ['dep_minute', 'Departure minute'],
+  ['company_rep', 'Company'],
+  ['customer_name', 'Driver / customer'],
+  ['transfer_date', 'Transfer date'],
+  ['corresponding_date', 'Hijri date'],
+  ['day_name', 'Day'],
+  ['trailer_number', 'Trailer'],
+  ['car_count', 'Car count'],
+  ['branch_to', 'Branch'],
+  ['attachments', 'Attachments'],
+];
+const PRINT_WAREHOUSE_LABELS = [
+  ['owner_name', 'Warehouse owner'],
+  ['user_name', 'Warehouse user'],
+  ['user_phone', 'Warehouse phone'],
+  ['user_id', 'Warehouse ID'],
+  ['print_date', 'Warehouse print date'],
+  ['print_time', 'Warehouse print time'],
+];
+const PRINT_CAR_LABELS = [['chassis', 'VIN'], ['model', 'Model'], ['plate', 'Plate'], ['remarks', 'Remarks']];
+
+/** Field-by-field difference between two printed copies of one delivery note. */
+function printChanges(prev, next) {
+  const txt = (v) => String(v == null ? '' : v).trim();
+  const out = [];
+  const add = (field, from, to) => {
+    if (txt(from) !== txt(to)) out.push({ field, from: txt(from), to: txt(to) });
+  };
+  const a = (prev && prev.snapshot) || {};
+  const b = (next && next.snapshot) || {};
+  add('Kind', prev && prev.kind, next && next.kind);
+  add('City', prev && prev.city, next && next.city);
+  PRINT_FIELD_LABELS.forEach(([key, label]) => {
+    if (key === 'company_rep') add(label, a[key] || (prev && prev.company), b[key] || (next && next.company));
+    else add(label, a[key], b[key]);
+  });
+  const wa = a.warehouse || {};
+  const wb = b.warehouse || {};
+  PRINT_WAREHOUSE_LABELS.forEach(([key, label]) => add(label, wa[key], wb[key]));
+  const carsOf = (p, snap) => (Array.isArray(snap.cars) && snap.cars.length
+    ? snap.cars
+    : ((p && p.vins) || []).map((v) => ({ chassis: v.vin, model: v.product, plate: v.plate, remarks: v.remarks })));
+  const ca = carsOf(prev, a);
+  const cb = carsOf(next, b);
+  for (let i = 0; i < Math.max(ca.length, cb.length); i += 1) {
+    const x = ca[i] || {};
+    const y = cb[i] || {};
+    PRINT_CAR_LABELS.forEach(([key, label]) => add(`Car ${i + 1} ${label}`, x[key], y[key]));
+  }
+  return out;
+}
+
 function isCoordinatorPrinted(v) {
   return !!(v && v.ops && String(v.ops.coordinatorPrintedAt || '').trim());
 }
@@ -288,6 +358,11 @@ function createDeliveryTransformationRouter(opts = {}) {
   const dataFile = opts.dataFile
     || path.join(opts.root || process.cwd(), 'delivery-transformation-data.json');
   const store = createStore(dataFile);
+  extraUsersRef = () => {
+    if (!store.data.meta || typeof store.data.meta !== 'object') return [];
+    if (!Array.isArray(store.data.meta.extraUsers)) store.data.meta.extraUsers = [];
+    return store.data.meta.extraUsers;
+  };
   monthClose.startMonthCloseScanner(store);
 
   function peekMemoInvoice() {
@@ -407,6 +482,15 @@ function createDeliveryTransformationRouter(opts = {}) {
     };
   }
 
+  /** Same as requireRole, and also lets Saeed (city / carrier editor) through. */
+  function requireRoleOrCityCarrier(...roles) {
+    const check = requireRole(...roles);
+    return (req, res, next) => {
+      if (req.dtUser && canEditCityCarrier(req.dtUser)) return next();
+      return check(req, res, next);
+    };
+  }
+
   function guestExpIds() {
     const saved = store.data.meta && store.data.meta.guestExpUserIds;
     const ids = new Set((Array.isArray(saved) ? saved : []).map((id) => String(id || '').trim().toLowerCase()).filter(Boolean));
@@ -424,6 +508,99 @@ function createDeliveryTransformationRouter(opts = {}) {
   function passwordFor(userId) {
     const own = String(userPasswordMap()[userId] || '').trim();
     return own || password;
+  }
+
+  const PAGE_KEYS = ['employee', 'coordinator', 'tracker'];
+  const PAGE_LABEL = {
+    employee: 'Employee page',
+    coordinator: 'Coordinator page',
+    tracker: 'Tracker page',
+  };
+
+  function pagesFor(user) {
+    if (!user) return [];
+    if (user.id === 'collector' || user.role === 'admin') return ['admin'];
+    if (Array.isArray(user.pages) && user.pages.length) {
+      return PAGE_KEYS.filter((key) => user.pages.includes(key));
+    }
+    if (user.role === 'tracker') return ['tracker'];
+    if (user.role === 'coordinator') return ['coordinator'];
+    if (user.canCoordinate) return ['employee', 'coordinator'];
+    return ['employee'];
+  }
+
+  function ensureTrackerUser() {
+    const list = extraUsersRef();
+    if (list.some((u) => u.id === 'tracker')) return;
+    list.push({
+      id: 'tracker',
+      name: 'Tracker',
+      role: 'tracker',
+      pages: ['tracker'],
+      canCoordinate: false,
+      createdAt: new Date().toISOString(),
+    });
+    store.save();
+  }
+
+  function ensureSaeedUser() {
+    const list = extraUsersRef();
+    let user = list.find((u) => u && u.id === 'saeed');
+    if (!user) {
+      list.push({
+        id: 'saeed',
+        name: 'Saeed',
+        role: 'employee',
+        pages: ['employee', 'coordinator'],
+        canCoordinate: true,
+        canEditCityCarrier: true,
+        createdAt: new Date().toISOString(),
+      });
+      store.save();
+      return;
+    }
+    let changed = false;
+    if (user.role !== 'employee') { user.role = 'employee'; changed = true; }
+    if (!Array.isArray(user.pages) || user.pages.join(',') !== 'employee,coordinator') {
+      user.pages = ['employee', 'coordinator'];
+      changed = true;
+    }
+    if (!user.canEditCityCarrier) { user.canEditCityCarrier = true; changed = true; }
+    if (!user.canCoordinate) { user.canCoordinate = true; changed = true; }
+    if (changed) store.save();
+  }
+
+  function signInPeople() {
+    ensureTrackerUser();
+    ensureSaeedUser();
+    const seen = new Set();
+    const out = [];
+    USERS.forEach((u) => {
+      if (!u || u.role === 'admin' || u.id === 'admin' || seen.has(u.id)) return;
+      seen.add(u.id);
+      out.push(u);
+    });
+    extraUsersRef().forEach((u) => {
+      if (!u || !u.id || seen.has(u.id)) return;
+      seen.add(u.id);
+      out.push(u);
+    });
+    return out;
+  }
+
+  function publicPerson(user) {
+    const pages = pagesFor(user);
+    const builtIn = USERS.some((u) => u.id === user.id) || user.id === 'tracker' || user.id === 'saeed';
+    return {
+      id: user.id,
+      name: user.name,
+      role: user.role,
+      pages,
+      page: pages.map((key) => PAGE_LABEL[key] || key).join(' and '),
+      canCoordinate: pages.includes('coordinator') || user.role === 'coordinator' || !!user.canCoordinate,
+      canInventory: !!user.canInventory,
+      builtIn,
+    };
   }
 
   function normalizePhone(value) {
@@ -662,15 +839,17 @@ function createDeliveryTransformationRouter(opts = {}) {
       carriers: allCarriers(),
       transferCities: allCities(),
       yesNo: YES_NO,
-      users: USERS
-        .filter((u) => u.role !== 'admin' && u.id !== 'admin')
-        .map((u) => ({
-          id: u.id,
-          name: u.name,
-          role: u.role,
-          canCoordinate: !!u.canCoordinate,
-          canInventory: !!u.canInventory,
-        })),
+      users: signInPeople().map((u) => {
+        const pub = publicPerson(u);
+        return {
+          id: pub.id,
+          name: pub.name,
+          role: pub.role,
+          pages: pub.pages,
+          canCoordinate: pub.canCoordinate,
+          canInventory: pub.canInventory,
+        };
+      }),
       employees: vacationList(),
       currentMonth: currentMonthKey(),
       previousMonth: monthClose.previousMonthKey(currentMonthKey()),
@@ -749,6 +928,7 @@ function createDeliveryTransformationRouter(opts = {}) {
     const pass = String((req.body && req.body.password) || '').trim();
     if (pass !== passwordFor(user.id)) return res.status(401).json({ error: 'Invalid password' });
     const token = store.createSession(user);
+    const pub = publicPerson(user);
     return res.json({
       ok: true,
       token,
@@ -756,6 +936,7 @@ function createDeliveryTransformationRouter(opts = {}) {
         id: user.id,
         name: user.name,
         role: user.role,
+        pages: pub.pages,
         ...publicUserFlags({ userId: user.id, role: user.role }, guestExpIds()),
       },
     });
@@ -768,9 +949,8 @@ function createDeliveryTransformationRouter(opts = {}) {
   function passwordPage(user) {
     if (!user) return '';
     if (user.id === 'collector') return 'Admin page';
-    if (user.role === 'coordinator') return 'Coordinator page';
-    if (user.canCoordinate) return 'Employee and coordinator pages';
-    return 'Employee page';
+    const pages = pagesFor(user);
+    return pages.map((key) => PAGE_LABEL[key] || key).join(' and ') || 'Sign in';
   }
 
   router.get('/users/passwords', auth, (req, res) => {
@@ -778,7 +958,7 @@ function createDeliveryTransformationRouter(opts = {}) {
     const map = userPasswordMap();
     const users = [
       { id: 'collector', name: 'Data collector', role: 'admin' },
-      ...USERS.filter((u) => u.role !== 'admin' && u.id !== 'admin'),
+      ...signInPeople(),
     ].map((u) => ({
       id: u.id,
       name: u.name,
@@ -794,7 +974,7 @@ function createDeliveryTransformationRouter(opts = {}) {
     const next = String((req.body && req.body.password) || '').trim();
     const user = userId === 'collector'
       ? { id: 'collector', name: 'Data collector', role: 'admin' }
-      : USERS.find((u) => u.id === userId && u.role !== 'admin');
+      : signInPeople().find((u) => u.id === userId && u.role !== 'admin');
     if (!user) return res.status(400).json({ error: 'Choose a user' });
     if (next.length < 4) return res.status(400).json({ error: 'Use at least 4 characters' });
     userPasswordMap()[userId] = next;
@@ -819,6 +999,7 @@ function createDeliveryTransformationRouter(opts = {}) {
         id: req.dtUser.userId,
         name: req.dtUser.name,
         role: req.dtUser.role,
+        pages: pagesFor(userRecord(req.dtUser) || { id: req.dtUser.userId, role: req.dtUser.role }),
         ...publicUserFlags(req.dtUser, guestExpIds()),
       },
     });
@@ -972,15 +1153,20 @@ function createDeliveryTransformationRouter(opts = {}) {
         rec.revision = (Number(prev.revision) || 1) + 1;
         rec.editedBy = req.dtUser.name;
         rec.editedAt = now;
+        rec.editedAtSaudi = printedAtSaudi;
         rec.urgent = true;
+        rec.changes = printChanges(prev, rec);
         prev.supersededBy = newId;
         prev.supersededAt = now;
+        const summary = rec.changes.length
+          ? rec.changes.map((c) => `${c.field}: ${c.from || '—'} → ${c.to || '—'}`).join(' · ')
+          : 'Reprinted with no changes';
         store.pushAudit({
           vin: (rec.vins[0] && rec.vins[0].vin) || '',
           user: req.dtUser.name,
           action: 'urgent_edit_print',
-          oldValue: prev.id,
-          newValue: newId,
+          oldValue: `${prev.id} · rev ${Number(prev.revision) || 1} · invoice ${prev.invoiceNumber || '—'}`,
+          newValue: `${newId} · rev ${rec.revision} · ${summary}`.slice(0, 2000),
         });
       }
       store.data.prints.unshift(rec);
@@ -2285,49 +2471,7 @@ function createDeliveryTransformationRouter(opts = {}) {
         autoAssign: true,
         savedAt: now,
       };
-      let autoAssigned = 0;
-      buildAssignmentView().rows.forEach((row) => {
-        if (!row || row.cancelChanged || !row.suggestedEmployeeId) return;
-        if (!uploadedVins.has(normVin(row.vin))) return;
-        const waiting = pendingMap();
-        const key = waiting[row.vin] ? row.vin : (waiting[normVin(row.vin)] ? normVin(row.vin) : '');
-        const p = key ? waiting[key] : null;
-        if (!p || p.cancelChanged || store.getVehicle(row.vin)) return;
-        const emp = findAssignable(row.suggestedEmployeeId);
-        if (!emp || onVacation(emp.id)) return;
-        store.upsertVehicle(row.vin, {
-          vin: row.vin,
-          storeKey: row.vin,
-          raw: { ...emptyRaw(), ...rawFromSales(row.vin), ...p.raw, vin: row.vin },
-          ops: {
-            ...emptyOps(),
-            assignedEmployeeId: emp.id,
-            assignedEmployeeName: emp.name,
-            assignedBy: req.dtUser.name,
-            assignedAt: now,
-            updatedAt: now,
-            updatedBy: req.dtUser.name,
-            inventoryOwnerId: p.inventoryOwnerId || '',
-            inventoryOwnerName: p.inventoryOwnerName || '',
-            inventoryClaimedAt: p.inventoryClaimedAt || '',
-            sheetMonth: currentMonthKey(),
-            keptOnMonth: currentMonthKey(),
-          },
-          createdAt: now,
-          createdBy: req.dtUser.name,
-          rawUpdatedAt: now,
-        });
-        delete waiting[key];
-        autoAssigned += 1;
-        store.pushAudit({
-          vin: row.vin,
-          user: req.dtUser.name,
-          action: 'auto_assign_schedule',
-          oldValue: '(sales raw)',
-          newValue: emp.name,
-        });
-      });
-      summary.autoAssigned = autoAssigned;
+      summary.autoAssigned = autoAssignWaiting(req.dtUser.name, { onlyVins: uploadedVins, source: '(sales raw)' });
       store.pushAudit({
         vin: '',
         user: req.dtUser.name,
@@ -2445,6 +2589,22 @@ function createDeliveryTransformationRouter(opts = {}) {
     }
     const stamp = String(snap.savedAt || exportExcel.stamp()).slice(0, 16).replace(/[:T]/g, '-');
     return sendXlsx(res, wb, `DT-Snapshot-${stamp}.xlsx`);
+  });
+
+  router.post('/backup/install', auth, requireRole('admin'), (req, res) => {
+    try {
+      const counts = store.replaceData(req.body || {});
+      store.pushAudit({
+        user: req.dtUser.name,
+        action: 'install_backup',
+        oldValue: '',
+        newValue: `vehicles ${counts.vehicles} · prints ${counts.prints}`,
+      });
+      store.save();
+      return res.json({ ok: true, ...counts });
+    } catch (err) {
+      return res.status(400).json({ error: err.message || 'Could not install the saved data' });
+    }
   });
 
   router.post('/backup/restore', auth, requireRole('admin'), (req, res) => {
@@ -2739,7 +2899,7 @@ function createDeliveryTransformationRouter(opts = {}) {
     });
   });
 
-  router.post('/admin/lists', auth, requireRole('admin'), (req, res) => {
+  router.post('/admin/lists', auth, requireRoleOrCityCarrier('admin'), (req, res) => {
     const type = String((req.body && req.body.type) || '').trim();
     const name = String((req.body && req.body.name) || '').trim();
     if (!name) return res.status(400).json({ error: 'Enter a name' });
@@ -2800,13 +2960,14 @@ function createDeliveryTransformationRouter(opts = {}) {
       supersededBy: p.supersededBy || '',
       supersededAt: p.supersededAt || '',
       urgent: !!p.urgent,
+      changes: Array.isArray(p.changes) ? p.changes : [],
     };
     if (snapshot) out.snapshot = p.snapshot || null;
     return out;
   }
 
   router.get('/prints', auth, (req, res) => {
-    if (!canCoordinate(req.dtUser) && req.dtUser.role !== 'admin') {
+    if (!canCoordinate(req.dtUser) && req.dtUser.role !== 'admin' && req.dtUser.role !== 'tracker' && !canEditCityCarrier(req.dtUser)) {
       return res.status(403).json({ error: 'Forbidden' });
     }
     let list = store.data.prints || [];
@@ -2864,18 +3025,45 @@ function createDeliveryTransformationRouter(opts = {}) {
     return res.json({ ok: true, print });
   });
 
-  router.get('/export/archive', auth, requireRole('admin'), (req, res) => {
-    const month = String((req.query && req.query.month) || '').slice(0, 7);
+  router.get('/export/archive', auth, requireRoleOrCityCarrier('admin'), (req, res) => {
+    const q = req.query || {};
+    const month = String(q.month || '').slice(0, 7);
+    const isDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+    let from = String(q.from || '').slice(0, 10);
+    let to = String(q.to || '').slice(0, 10);
+    if (isDay(from) && isDay(to) && from > to) [from, to] = [to, from];
+    const companies = String(q.companies || '').split('|').map((s) => s.trim()).filter(Boolean);
     let prints = store.data.prints || [];
-    if (/^\d{4}-\d{2}$/.test(month)) {
+    if (isDay(from) || isDay(to)) {
+      prints = prints.filter((p) => {
+        const day = exportExcel.saudiDay(p.at);
+        if (isDay(from) && (!day || day < from)) return false;
+        if (isDay(to) && (!day || day > to)) return false;
+        return true;
+      });
+    } else if (/^\d{4}-\d{2}$/.test(month)) {
       prints = prints.filter((p) => String(p.at || '').slice(0, 7) === month);
     }
+    if (companies.length) {
+      prints = prints.filter((p) => companies.includes(String(p.company || '').trim() || '—'));
+    }
+    if (canEditCityCarrier(req.dtUser) && req.dtUser.role !== 'admin') {
+      prints = prints.filter((p) => p.kind !== 'warehouse');
+    }
+    store.pushAudit({
+      vin: '',
+      user: req.dtUser.name,
+      action: 'export_archive',
+      oldValue: '',
+      newValue: `${prints.length} copies · ${isDay(from) || isDay(to) ? `${from || '…'} → ${to || '…'}` : (month || 'all')}${companies.length ? ` · ${companies.join(', ')}` : ''}`,
+    });
     const wb = exportExcel.buildArchiveWorkbook({
       prints,
       carriers: allCarriers(),
       cities: allCities(),
     });
-    return sendXlsx(res, wb, `DT-Archive-${month || exportExcel.stamp()}.xlsx`);
+    const tag = isDay(from) || isDay(to) ? `${from || 'start'}_${to || 'now'}` : (month || exportExcel.stamp());
+    return sendXlsx(res, wb, `DT-Delivery-Notes-${tag}.xlsx`);
   });
 
   router.post('/vehicles', auth, requireRole('admin'), (req, res) => {
@@ -2951,13 +3139,19 @@ function createDeliveryTransformationRouter(opts = {}) {
     const key = normVin(req.params.vin);
     const v = store.getVehicle(key);
     if (!v) return res.status(404).json({ error: 'VIN not found' });
-    if (!canEditVehicle(v, req.dtUser)) {
+    const body = req.body || {};
+    const cityCarrierOnly = !canEditVehicle(v, req.dtUser) && canEditCityCarrier(req.dtUser);
+    if (!canEditVehicle(v, req.dtUser) && !cityCarrierOnly) {
       return res.status(403).json({ error: 'You can only edit VINs assigned to you' });
+    }
+    if (cityCarrierOnly) {
+      const extra = Object.keys(body).filter((key) => key !== 'transferCity' && key !== 'carrier');
+      if (extra.length) {
+        return res.status(403).json({ error: 'You can only edit the transfer city and the carrier company' });
+      }
     }
     if (!v.ops) v.ops = emptyOps();
     if (!v.raw) v.raw = emptyRaw();
-
-    const body = req.body || {};
     const changes = [];
     let nextCarrier = null;
     if (Object.prototype.hasOwnProperty.call(body, 'carrier')) {
@@ -3105,8 +3299,48 @@ function createDeliveryTransformationRouter(opts = {}) {
     const body = req.body || {};
     const vins = Array.isArray(body.vins) ? body.vins.map(normVin).filter(Boolean) : [];
     const target = String(body.employee || '').trim().toLowerCase();
-    const emp = findAssignable(target);
     if (!vins.length) return res.status(400).json({ error: 'Select at least one VIN' });
+    if (target === 'auto') {
+      if (!['admin', 'hanouf'].includes(req.dtUser.role)) return res.status(403).json({ error: 'Only Hanouf or Admin can auto assign' });
+      const picker = makeRulePicker();
+      const now = new Date().toISOString();
+      const results = vins.map((vin) => {
+        const v = store.getVehicle(vin);
+        if (!v) return { vin, ok: false, error: 'VIN not found' };
+        if (!v.ops) v.ops = emptyOps();
+        picker.release(v);
+        const { pick, reason } = picker.pickFor(v.raw || {});
+        if (!pick) {
+          const old = v.ops.assignedEmployeeId;
+          if (old && picker.total[old] != null && inMonth(v, picker.month)) {
+            const t = picker.typeLabel(v.raw && v.raw.salesType);
+            picker.byType[old][t] = (picker.byType[old][t] || 0) + 1;
+            picker.total[old] += 1;
+          }
+          return { vin, ok: false, error: 'No auto-assign rule matches' };
+        }
+        if (v.ops.assignedEmployeeId === pick.id) return { vin, ok: true, employee: pick.name, reason, same: true };
+        const old = v.ops.assignedEmployeeName || '';
+        v.ops.assignedEmployeeId = pick.id;
+        v.ops.assignedEmployeeName = pick.name;
+        v.ops.assignedBy = req.dtUser.name;
+        v.ops.assignedAt = now;
+        v.ops.updatedBy = req.dtUser.name;
+        v.ops.updatedAt = now;
+        store.upsertVehicle(store.vehicleKey(vin) || vin, v);
+        store.pushAudit({
+          vin,
+          user: req.dtUser.name,
+          action: 'auto_assign_rules_apply',
+          oldValue: old || '(unassigned)',
+          newValue: `${pick.name} · ${reason}`,
+        });
+        return { vin, ok: true, employee: pick.name, reason };
+      });
+      store.save();
+      return res.json({ ok: true, results });
+    }
+    const emp = findAssignable(target);
     if (!emp) return res.status(400).json({ error: 'Unknown employee' });
     if (onVacation(emp.id)) return res.status(400).json({ error: `${emp.name} is on vacation` });
     const now = new Date().toISOString();
@@ -3340,27 +3574,11 @@ function createDeliveryTransformationRouter(opts = {}) {
   }
 
   /**
-   * Keep unique pending VINs that have Proforma Date (column P) and no Invoice Date (column V),
-   * and that are not already on the system. Auto-split evenly by sales type.
+   * The admin auto-assign rules as one picker. Order: sales advisor rule, then Hanouf for an
+   * unlisted advisor, then the even split by sales type, then the leftover employee.
+   * Counts start from this month's Live Sheet and grow with every pick so the split stays even.
    */
-  function buildAssignmentView() {
-    const today = todayKey();
-    const pending = pendingMap();
-    let dropped = false;
-    Object.keys(pending).forEach((key) => {
-      const row = pending[key];
-      const raw = (row && row.raw) || {};
-      const hasProforma = !!String(raw.proformaDate || '').trim();
-      const hasInvoice = !!String(raw.invoiceDate || '').trim();
-      const vin = (row && row.vin) || key;
-      if (row && row.cancelChanged) return;
-      if (store.getVehicle(vin) || !hasProforma || hasInvoice) {
-        delete pending[key];
-        dropped = true;
-      }
-    });
-    if (dropped) store.save();
-
+  function makeRulePicker() {
     const employees = USERS.filter(isAssignable);
     const rules = readAutoAssign();
     const poolIds = new Set(rules.configured ? rules.employees : employees.map((u) => u.id));
@@ -3384,56 +3602,146 @@ function createDeliveryTransformationRouter(opts = {}) {
       total[id] += 1;
     });
     const before = JSON.parse(JSON.stringify(byType));
+    const hanouf = employees.find((u) => u.id === 'hanouf');
+
+    function pickFor(raw, { count = true } = {}) {
+      const t = typeLabel(raw && raw.salesType);
+      const advisor = String((raw && raw.salesAdvisor) || '').trim();
+      const mappedId = advisorMap.get(advisorKey(advisor));
+      const blocked = excludedIds(rules, t);
+      let pick = null;
+      let reason = '';
+      const evenSplit = () => available.filter((u) => !blocked.has(u.id)).reduce((best, u) => {
+        if (!best) return u;
+        const a = byType[u.id][t] || 0;
+        const b = byType[best.id][t] || 0;
+        return a < b || (a === b && total[u.id] < total[best.id]) ? u : best;
+      }, null);
+      if (mappedId) {
+        const mapped = employees.find((u) => u.id === mappedId);
+        if (mapped && !onVacation(mapped.id) && !blocked.has(mapped.id)) {
+          pick = mapped;
+          reason = 'advisor';
+        }
+      }
+      if (!pick && advisor) {
+        if (hanouf && !onVacation(hanouf.id) && !blocked.has(hanouf.id)) {
+          pick = hanouf;
+          reason = 'fallback';
+        } else if (typeAllowed(t)) {
+          pick = evenSplit();
+          if (pick) reason = 'sales-type';
+        }
+      } else if (!pick && typeAllowed(t)) {
+        pick = evenSplit();
+        if (pick) reason = 'sales-type';
+      }
+      if (!pick && rules.fallbackEmployeeId && !blocked.has(rules.fallbackEmployeeId)) {
+        const fallback = employees.find((u) => u.id === rules.fallbackEmployeeId);
+        if (fallback && !onVacation(fallback.id)) {
+          pick = fallback;
+          reason = 'fallback';
+        }
+      }
+      if (pick && count) {
+        byType[pick.id][t] = (byType[pick.id][t] || 0) + 1;
+        total[pick.id] += 1;
+      }
+      return { pick, reason, type: t, advisor };
+    }
+
+    /** Take a Live Sheet VIN out of its owner's count before it is picked again. */
+    function release(v) {
+      const id = v && v.ops && v.ops.assignedEmployeeId;
+      if (!(id in total) || !inMonth(v, month)) return;
+      const t = typeLabel(v.raw && v.raw.salesType);
+      if (byType[id][t]) byType[id][t] -= 1;
+      if (total[id]) total[id] -= 1;
+    }
+
+    return { employees, rules, byType, total, before, typeLabel, month, pickFor, release };
+  }
+
+  /**
+   * Put every waiting VIN that the rules can place straight onto the Live Sheet.
+   * VINs with no rule match, and الغاء VINs whose customer changed, stay waiting for Hanouf.
+   */
+  function autoAssignWaiting(userName, { onlyVins = null, action = 'auto_assign_schedule', source = '(waiting)' } = {}) {
+    const now = new Date().toISOString();
+    let assigned = 0;
+    buildAssignmentView().rows.forEach((row) => {
+      if (!row || row.cancelChanged || !row.suggestedEmployeeId) return;
+      if (onlyVins && !onlyVins.has(normVin(row.vin))) return;
+      const waiting = pendingMap();
+      const key = waiting[row.vin] ? row.vin : (waiting[normVin(row.vin)] ? normVin(row.vin) : '');
+      const p = key ? waiting[key] : null;
+      if (!p || p.cancelChanged || store.getVehicle(row.vin)) return;
+      const emp = findAssignable(row.suggestedEmployeeId);
+      if (!emp || onVacation(emp.id)) return;
+      store.upsertVehicle(row.vin, {
+        vin: row.vin,
+        storeKey: row.vin,
+        raw: { ...emptyRaw(), ...rawFromSales(row.vin), ...p.raw, vin: row.vin },
+        ops: {
+          ...emptyOps(),
+          assignedEmployeeId: emp.id,
+          assignedEmployeeName: emp.name,
+          assignedBy: userName,
+          assignedAt: now,
+          updatedAt: now,
+          updatedBy: userName,
+          inventoryOwnerId: p.inventoryOwnerId || '',
+          inventoryOwnerName: p.inventoryOwnerName || '',
+          inventoryClaimedAt: p.inventoryClaimedAt || '',
+          sheetMonth: currentMonthKey(),
+          keptOnMonth: currentMonthKey(),
+        },
+        createdAt: now,
+        createdBy: userName,
+        rawUpdatedAt: now,
+      });
+      delete waiting[key];
+      assigned += 1;
+      store.pushAudit({
+        vin: row.vin,
+        user: userName,
+        action,
+        oldValue: source,
+        newValue: `${emp.name} · ${row.suggestReason || 'rule'}`,
+      });
+    });
+    return assigned;
+  }
+
+  /**
+   * Keep unique pending VINs that have Proforma Date (column P) and no Invoice Date (column V),
+   * and that are not already on the system. Auto-split evenly by sales type.
+   */
+  function buildAssignmentView() {
+    const today = todayKey();
+    const pending = pendingMap();
+    let dropped = false;
+    Object.keys(pending).forEach((key) => {
+      const row = pending[key];
+      const raw = (row && row.raw) || {};
+      const hasProforma = !!String(raw.proformaDate || '').trim();
+      const hasInvoice = !!String(raw.invoiceDate || '').trim();
+      const vin = (row && row.vin) || key;
+      if (row && row.cancelChanged) return;
+      if (store.getVehicle(vin) || !hasProforma || hasInvoice) {
+        delete pending[key];
+        dropped = true;
+      }
+    });
+    if (dropped) store.save();
+
+    const picker = makeRulePicker();
+    const { employees, byType, before, typeLabel, month } = picker;
 
     const rows = Object.values(pending)
       .sort((a, b) => typeLabel(a.raw.salesType).localeCompare(typeLabel(b.raw.salesType)) || a.vin.localeCompare(b.vin))
       .map((p) => {
-        const t = typeLabel(p.raw.salesType);
-        const advisor = String((p.raw && p.raw.salesAdvisor) || '').trim();
-        const mappedId = advisorMap.get(advisorKey(advisor));
-        const blocked = excludedIds(rules, t);
-        let pick = null;
-        let suggestReason = '';
-        const hanouf = employees.find((u) => u.id === 'hanouf');
-        const evenSplit = () => {
-          const pool = available.filter((u) => !blocked.has(u.id));
-          return pool.reduce((best, u) => {
-            if (!best) return u;
-            const a = byType[u.id][t] || 0;
-            const b = byType[best.id][t] || 0;
-            return a < b || (a === b && total[u.id] < total[best.id]) ? u : best;
-          }, null);
-        };
-        if (mappedId) {
-          const mapped = employees.find((u) => u.id === mappedId);
-          if (mapped && !onVacation(mapped.id) && !blocked.has(mapped.id)) {
-            pick = mapped;
-            suggestReason = 'advisor';
-          }
-        }
-        if (!pick && advisor) {
-          if (hanouf && !onVacation(hanouf.id) && !blocked.has(hanouf.id)) {
-            pick = hanouf;
-            suggestReason = 'fallback';
-          } else if (typeAllowed(t)) {
-            pick = evenSplit();
-            if (pick) suggestReason = 'sales-type';
-          }
-        } else if (!pick && typeAllowed(t)) {
-          pick = evenSplit();
-          if (pick) suggestReason = 'sales-type';
-        }
-        if (!pick && rules.fallbackEmployeeId && !blocked.has(rules.fallbackEmployeeId)) {
-          const fallback = employees.find((u) => u.id === rules.fallbackEmployeeId);
-          if (fallback && !onVacation(fallback.id)) {
-            pick = fallback;
-            suggestReason = 'fallback';
-          }
-        }
-        if (pick && !p.cancelChanged) {
-          byType[pick.id][t] = (byType[pick.id][t] || 0) + 1;
-          total[pick.id] += 1;
-        }
+        const { pick, reason: suggestReason, type: t, advisor } = picker.pickFor(p.raw, { count: !p.cancelChanged });
         return {
           id: p.id || p.vin,
           vin: p.vin,
@@ -3516,8 +3824,9 @@ function createDeliveryTransformationRouter(opts = {}) {
       oldValue: was ? 'vacation' : 'working',
       newValue: body.onVacation ? `vacation${until ? ` until ${until}` : ''}` : 'working',
     });
+    const autoAssigned = autoAssignWaiting(req.dtUser.name, { source: '(vacation change)' });
     store.save();
-    return res.json({ ok: true, ...buildAssignmentView(), canConfirm: true });
+    return res.json({ ok: true, ...buildAssignmentView(), canConfirm: true, autoAssigned });
   });
 
   /** Admin assigns VINs immediately: on the sheet, waiting, or new. */
@@ -3757,9 +4066,10 @@ function createDeliveryTransformationRouter(opts = {}) {
       oldValue: '',
       newValue: `${employees.length} employees · ${salesTypes.length} sales types · ${advisors.length} advisors · ${excludes.length} blocked · leftover ${fallback ? fallback.name : 'none'}`,
     });
+    const autoAssigned = autoAssignWaiting(req.dtUser.name, { source: '(rules saved)' });
     store.save();
     const rules = readAutoAssign();
-    return res.json({ ok: true, ...rules });
+    return res.json({ ok: true, ...rules, autoAssigned });
   });
 
   function monthParam(val) {
@@ -4022,7 +4332,7 @@ function createDeliveryTransformationRouter(opts = {}) {
     return sendXlsx(res, wb, `DT-Printed-Live-Assignments-${exportExcel.stamp()}.xlsx`);
   });
 
-  router.get('/export/live-sheet', auth, requireRole('admin', 'hanouf'), (req, res) => {
+  router.get('/export/live-sheet', auth, requireRoleOrCityCarrier('admin', 'hanouf'), (req, res) => {
     const month = String((req.query && req.query.month) || '').trim().slice(0, 7);
     let list = store.allVehicles();
     if (/^\d{4}-\d{2}$/.test(month)) list = list.filter((v) => inMonth(v, month));
@@ -4280,7 +4590,8 @@ function createDeliveryTransformationRouter(opts = {}) {
   router.get('/company-performance', auth, (req, res) => {
     const role = req.dtUser && req.dtUser.role;
     const allowed = role === 'admin' || role === 'hanouf' || role === 'coordinator'
-      || (req.dtUser && req.dtUser.canCoordinate);
+      || (req.dtUser && req.dtUser.canCoordinate)
+      || canEditCityCarrier(req.dtUser);
     if (!allowed) return res.status(403).json({ error: 'Forbidden for this role' });
 
     let from = String(req.query.from || '').trim();
@@ -4434,6 +4745,53 @@ function createDeliveryTransformationRouter(opts = {}) {
     }
     res.json({ rows: rows.slice(0, limit) });
   });
+
+  router.get('/admin/users', auth, requireRole('admin'), (_req, res) => {
+    res.json({ users: signInPeople().map(publicPerson) });
+  });
+
+  router.post('/admin/users', auth, requireRole('admin'), (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const name = String(body.name || '').trim();
+    const id = String(body.username || body.id || '').trim().toLowerCase();
+    const nextPass = String(body.password || '').trim();
+    const pages = PAGE_KEYS.filter((key) => Array.isArray(body.pages) && body.pages.includes(key));
+    if (!name) return res.status(400).json({ error: 'Type a name' });
+    if (!/^[a-z][a-z0-9]{1,31}$/.test(id)) {
+      return res.status(400).json({ error: 'Username must start with a letter and use only letters and numbers' });
+    }
+    if (nextPass.length < 4) return res.status(400).json({ error: 'Use at least 4 characters' });
+    if (!pages.length) return res.status(400).json({ error: 'Choose at least one page' });
+    if (id === 'collector' || id === 'admin' || id === 'tracker' || id === 'saeed' || USERS.some((u) => u.id === id)) {
+      return res.status(400).json({ error: 'That username is already used' });
+    }
+    const list = extraUsersRef();
+    if (list.some((u) => u.id === id)) return res.status(400).json({ error: 'That username is already used' });
+    const role = pages.length === 1 && pages[0] === 'tracker'
+      ? 'tracker'
+      : (pages.includes('coordinator') && !pages.includes('employee') ? 'coordinator' : 'employee');
+    const user = {
+      id,
+      name,
+      role,
+      pages,
+      canCoordinate: pages.includes('coordinator'),
+      createdAt: new Date().toISOString(),
+    };
+    list.push(user);
+    userPasswordMap()[id] = nextPass;
+    store.pushAudit({
+      user: req.dtUser.name,
+      action: 'create_user',
+      oldValue: '',
+      newValue: `${id} · ${pages.join(',')}`,
+    });
+    store.save();
+    return res.json({ ok: true, user: publicPerson(user) });
+  });
+
+  ensureTrackerUser();
+  ensureSaeedUser();
 
   return { router, store };
 }

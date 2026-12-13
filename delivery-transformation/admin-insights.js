@@ -440,7 +440,7 @@
       <div class="ix-stat-row ix-stat-row--4${wide ? '' : ' ix-compact-stats'}">
         <div class="ix-stat"><span>Average</span><strong class="t-${tone(data.avg)}">${e(fmtDays(data.avg))}</strong><em>invoice ↔ note</em></div>
         <div class="ix-stat"><span>${secondLabel}</span><strong class="${!data.measured && (data.noteCount || data.uploaded) ? 't-warn' : ''} t-${tone(data.median)}">${secondValue}</strong><em>${secondHint}</em></div>
-        <div class="ix-stat"><span>Within 1 day</span><strong>${e(pct(data.within1))}</strong><em>${e(data.measured)} VINs measured</em></div>
+        <div class="ix-stat"><span>Within 1 day</span><strong>${e(pct(data.within1))}</strong><em>${e(data.measured)} VIN${Number(data.measured) === 1 ? '' : 's'} measured</em></div>
         <div class="ix-stat"><span>No invoice date</span><strong class="${data.missingInvoice ? 't-warn' : ''}">${e(data.missingInvoice)}</strong><em>not in Sales Raw yet</em></div>
       </div>
       <p class="hint" style="margin:6px 0 8px">${e(data.noteCount || 0)} delivery note${data.noteCount === 1 ? '' : 's'} · ${e(data.measured)} with invoice date · ${e(data.missingInvoice)} without · ${e(data.uploaded || 0)} VIN${data.uploaded === 1 ? '' : 's'} uploaded</p>

@@ -5,25 +5,44 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>منسق التسليم — Delivery Transformation</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="../delivery-hub/delivery-user-ui.css?v=20260906a" />
   <link rel="stylesheet" href="coordinator.css?v=20261130l" />
   <link rel="stylesheet" href="ui-theme.css?v=20261130y" />
+  <link rel="stylesheet" href="coordinator-ui.css?v=20261213e" />
 </head>
 <body class="user-ui dt-ui">
   <div id="gateLogin">
+    <aside class="co-login-brand">
+      <svg class="toyota-logo" viewBox="0 0 80 52" aria-hidden="true">
+        <ellipse cx="40" cy="26" rx="36" ry="22" fill="none" stroke="currentColor" stroke-width="2.6"/>
+        <ellipse cx="40" cy="26" rx="16" ry="22" fill="none" stroke="currentColor" stroke-width="2.4"/>
+        <ellipse cx="40" cy="26" rx="26" ry="11" fill="none" stroke="currentColor" stroke-width="2.2" transform="rotate(-32 40 26)"/>
+        <ellipse cx="40" cy="26" rx="26" ry="11" fill="none" stroke="currentColor" stroke-width="2.2" transform="rotate(32 40 26)"/>
+      </svg>
+      <p class="co-login-kicker">تويوتا · عبداللطيف جميل</p>
+      <h1>منسق التسليم</h1>
+      <p>اطبع مذكرات الترحيل وقوائم الفحص من السيارات المعيّنة على Live Sheet، وتابع شركات النقل أولاً بأول.</p>
+    </aside>
     <div class="gate-card">
-      <div class="gate-eyebrow">Coordinator · Live Sheet</div>
-      <h2>منسق التسليم</h2>
-      <p class="gate-lead">اختر اسمك · انقر الشاسيه من Live Sheet لطباعة مذكرة الترحيل</p>
+      <div class="gate-eyebrow">تسجيل الدخول</div>
+      <h2>مرحباً بك</h2>
+      <p class="gate-lead">اختر اسمك ثم أدخل كلمة المرور للمتابعة.</p>
       <div class="gate-user">
         <div>
           <label for="loginUser">اسم المستخدم</label>
           <select id="loginUser" required></select>
+          <p class="field-err" id="loginUserErr"></p>
         </div>
         <div>
           <label for="loginPass">كلمة المرور</label>
-          <input id="loginPass" type="password" value="1234" autocomplete="current-password" />
+          <div class="pass-wrap">
+            <input id="loginPass" type="password" value="1234" autocomplete="current-password" />
+            <button type="button" class="login-eye" id="loginPassEye" aria-label="إظهار كلمة المرور" aria-pressed="false">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+            </button>
+          </div>
+          <p class="field-err" id="loginPassErr"></p>
         </div>
         <button type="button" class="btn btn-primary" id="btnLogin">دخول</button>
         <p class="ws-toast" id="loginStatus"></p>
@@ -35,17 +54,28 @@
     <div class="ws-shell">
       <div class="ws-topbar">
         <div class="ws-brand">
-          <span class="dt-mark" aria-hidden="true">T</span>
-          <img src="../images/logo/toyota.png" alt="Toyota" onerror="this.style.display='none'" />
+          <span class="dt-mark" aria-hidden="true">
+            <svg class="toyota-logo" viewBox="0 0 80 52">
+              <ellipse cx="40" cy="26" rx="36" ry="22" fill="none" stroke="currentColor" stroke-width="3"/>
+              <ellipse cx="40" cy="26" rx="16" ry="22" fill="none" stroke="currentColor" stroke-width="2.6"/>
+              <ellipse cx="40" cy="26" rx="26" ry="11" fill="none" stroke="currentColor" stroke-width="2.4" transform="rotate(-32 40 26)"/>
+              <ellipse cx="40" cy="26" rx="26" ry="11" fill="none" stroke="currentColor" stroke-width="2.4" transform="rotate(32 40 26)"/>
+            </svg>
+          </span>
+          <img src="../images/logo/toyota.png" alt="" hidden />
           <div>
-            <h1>لوحة الترحيل <span class="live-pill" id="livePill" title="Live">● Live</span></h1>
-            <p>السيارات المعيّنة للناقل · انقر الشاسيه لطباعة مذكرة الترحيل</p>
+            <h1>لوحة الترحيل <span class="live-pill" id="livePill" title="Live"><i></i> مباشر</span></h1>
+            <p>السيارات المعيّنة للناقل · انقر الشاسيه لطباعة مذكرة الترحيل <span class="ws-sync" id="wsSyncClock"></span></p>
           </div>
         </div>
         <div class="ws-user-pill">
           <a href="index.html" class="btn-ghost">المركز</a>
-          <strong id="loggedAs">مرحباً</strong>
-          <button type="button" class="btn-ghost" id="btnLogout">خروج</button>
+          <details class="co-user-menu" id="coUserMenu">
+            <summary id="loggedAs">مرحباً</summary>
+            <div class="co-user-menu-pop">
+              <button type="button" id="btnLogout">خروج</button>
+            </div>
+          </details>
         </div>
       </div>
 
@@ -62,39 +92,35 @@
         </button>
         <button type="button" class="co-action co-action--display" id="btnDisplayInternal">
           <span class="co-action-ico" aria-hidden="true">🏷</span>
-          <span class="co-action-text"><b>Display &amp; Internal</b><small>صالة عرض أو داخلي</small></span>
-        </button>
-        <button type="button" class="co-action co-action--printed" id="btnPrintedMemos">
-          <span class="co-action-ico" aria-hidden="true">📄</span>
-          <span class="co-action-text"><b>المذكرات التي تم طباعتها</b><small>عرض وتعديل عاجل — الأصل يبقى في الأرشيف</small></span>
+          <span class="co-action-text"><b>داخلي وصالة العرض</b><small>ترحيل داخلي أو إلى صالة العرض</small></span>
         </button>
       </section>
 
-      <section class="ws-section co-perf-section hidden" id="coPerfSection">
+      <section class="ws-section co-perf-section" id="coPerfSection">
         <div class="ws-section-head">
-          <h2>Company performance</h2>
-          <span class="hint">Assignment → Hanouf Sales Raw · unique VIN · avg days uses completed only</span>
+          <h2>أداء الشركات</h2>
+          <span class="hint">من التعيين حتى مبيعات هنوف · VIN فريد · المتوسط للسيارات المكتملة فقط</span>
         </div>
         <div class="co-perf-filters">
-          <label>From <input type="date" id="coPerfFrom" /></label>
-          <label>To <input type="date" id="coPerfTo" /></label>
-          <button type="button" class="btn-ghost" id="coPerfApply">Apply</button>
-          <button type="button" class="btn-ghost" id="coPerfMonth">This month</button>
+          <label>من <input type="date" id="coPerfFrom" /></label>
+          <label>إلى <input type="date" id="coPerfTo" /></label>
+          <button type="button" class="btn-ghost" id="coPerfApply">تطبيق</button>
+          <button type="button" class="btn-ghost" id="coPerfMonth">هذا الشهر</button>
           <span class="hint" id="coPerfMeta">—</span>
         </div>
         <div class="co-perf-layout">
           <div class="co-perf-donut-card" id="coPerfDonut">
             <div class="co-perf-donut-head">
               <div>
-                <h3>Days to Sales</h3>
-                <p class="co-perf-sub">Assignment → Hanouf</p>
+                <h3>أيام حتى البيع</h3>
+                <p class="co-perf-sub">التعيين حتى هنوف</p>
               </div>
-              <button type="button" class="btn-ghost" id="coPerfMore">More Details</button>
+              <button type="button" class="btn-ghost" id="coPerfMore">مزيد من التفاصيل</button>
             </div>
             <div class="co-perf-donut-body" id="coPerfDonutBody"></div>
           </div>
           <div class="co-perf-chart-card">
-            <h3>Avg. Days by Company</h3>
+            <h3>متوسط الأيام حسب الشركة</h3>
             <div class="co-perf-bars" id="coPerfBars"></div>
           </div>
         </div>
@@ -102,15 +128,15 @@
           <table class="coord-sheet co-perf-table" id="coPerfTable">
             <thead>
               <tr>
-                <th>Company</th>
-                <th class="num">Total VINs</th>
-                <th class="num">Completed</th>
-                <th class="num">Pending</th>
-                <th class="num">Avg. Days to Sales</th>
+                <th>الشركة</th>
+                <th class="num">إجمالي VIN</th>
+                <th class="num">مكتمل</th>
+                <th class="num">معلّق</th>
+                <th class="num">متوسط الأيام حتى البيع</th>
               </tr>
             </thead>
             <tbody id="coPerfTbody">
-              <tr><td colspan="5">Loading…</td></tr>
+              <tr><td colspan="5">جارٍ التحميل…</td></tr>
             </tbody>
           </table>
         </div>
@@ -135,8 +161,9 @@
         </div>
         <div class="fleet-search-wrap">
           <input type="search" id="availableVinSearch" class="fleet-search"
-            placeholder="ابحث برقم الشاسيه أو الشركة أو المنتج… مثال 7022 أو JTNB"
+            placeholder="ابحث برقم الشاسيه أو الشركة أو المنتج"
             autocomplete="off" spellcheck="false" inputmode="search" />
+          <span class="fleet-search-hint">مثال <bdi dir="ltr">7022</bdi> أو <bdi dir="ltr">JTNB</bdi></span>
           <span class="fleet-search-count" id="availableVinSearchCount"></span>
           <button type="button" class="fleet-expand-btn" id="fleet-fold-all">طي الكل</button>
           <button type="button" class="fleet-expand-btn" id="fleet-open-all">فتح الكل</button>
@@ -163,6 +190,15 @@
             autocomplete="off" spellcheck="false" />
           <span class="fleet-search-count" id="printedMemoCount"></span>
         </div>
+        <div class="co-date-filter" id="printedMemoDates">
+          <label>من تاريخ <input type="date" id="printedMemoFrom" /></label>
+          <label>إلى تاريخ <input type="date" id="printedMemoTo" /></label>
+          <button type="button" class="co-date-quick" data-memo-range="today">اليوم</button>
+          <button type="button" class="co-date-quick" data-memo-range="yesterday">أمس</button>
+          <button type="button" class="co-date-quick" data-memo-range="week">آخر ٧ أيام</button>
+          <button type="button" class="co-date-quick" data-memo-range="clear">كل التواريخ</button>
+        </div>
+        <div class="co-company-chips" id="printedMemoCompanies" aria-label="تصفية حسب الشركة"></div>
         <div class="table-wrap co-prints-wrap">
           <table class="coord-sheet co-prints-table" id="printedMemoTable">
             <thead>
@@ -179,7 +215,7 @@
               </tr>
             </thead>
             <tbody id="printedMemoBody">
-              <tr><td colspan="9">Loading…</td></tr>
+              <tr><td colspan="9">جارٍ التحميل…</td></tr>
             </tbody>
           </table>
         </div>
@@ -215,11 +251,18 @@
   <div id="mainApp" class="hidden">
     <nav class="page-nav no-print">
       <a href="#" class="page-nav-brand" id="brandHome">
-        <span class="dt-mark" aria-hidden="true">T</span>
-        <img src="../images/logo/toyota.png" alt="Toyota" onerror="this.style.display='none'" />
+        <span class="dt-mark" aria-hidden="true">
+          <svg class="toyota-logo" viewBox="0 0 80 52">
+            <ellipse cx="40" cy="26" rx="36" ry="22" fill="none" stroke="currentColor" stroke-width="3"/>
+            <ellipse cx="40" cy="26" rx="16" ry="22" fill="none" stroke="currentColor" stroke-width="2.6"/>
+            <ellipse cx="40" cy="26" rx="26" ry="11" fill="none" stroke="currentColor" stroke-width="2.4" transform="rotate(-32 40 26)"/>
+            <ellipse cx="40" cy="26" rx="26" ry="11" fill="none" stroke="currentColor" stroke-width="2.4" transform="rotate(32 40 26)"/>
+          </svg>
+        </span>
+        <img src="../images/logo/toyota.png" alt="" hidden />
         <span id="navTitle">مذكرة ترحيل السيارات</span>
       </a>
-      <button type="button" class="nav-btn primary" id="btnBackWorkspace">← لوحة السيارات</button>
+      <button type="button" class="nav-btn" id="btnBackWorkspace">رجوع إلى اللوحة</button>
     </nav>
 
     <div class="layout">
@@ -232,70 +275,70 @@
       <div class="form-col">
         <form id="deliveryForm">
           <section class="card memo-only-section">
-            <h2>بيانات المذكرة — Header</h2>
+            <h2>بيانات المذكرة</h2>
             <div class="grid grid-4">
               <div>
-                <label for="doc_date">التاريخ / Date</label>
+                <label for="doc_date">التاريخ</label>
                 <input id="doc_date" name="doc_date" type="date" required />
               </div>
               <div>
-                <label for="invoice_number">رقم المذكرة / Memo No.</label>
+                <label for="invoice_number">رقم المذكرة</label>
                 <input id="invoice_number" name="invoice_number" type="text" inputmode="numeric" required readonly />
               </div>
               <div>
-                <label for="dep_hour">ساعة الخروج / Hour</label>
+                <label for="dep_hour">ساعة الخروج</label>
                 <input id="dep_hour" name="dep_hour" type="text" inputmode="numeric" />
               </div>
               <div>
-                <label for="dep_minute">دقيقة الخروج / Minute</label>
+                <label for="dep_minute">دقيقة الخروج</label>
                 <input id="dep_minute" name="dep_minute" type="text" inputmode="numeric" />
               </div>
             </div>
           </section>
 
           <section class="card memo-only-section">
-            <h2>بيانات العميل والنقل — Customer &amp; Transport</h2>
+            <h2>بيانات العميل والنقل</h2>
             <div class="grid grid-2">
               <div>
-                <label for="company_rep">اسم الشركة / Company <span class="req">*</span></label>
+                <label for="company_rep">اسم الشركة <span class="req">*</span></label>
                 <select id="company_rep" name="company_rep" required>
                   <option value="">— اختر الشركة —</option>
                 </select>
                 <p class="company-lock-hint hidden" id="companyLockHint"></p>
               </div>
               <div>
-                <label for="customer_name">مندوب الشركة / Name <span class="req">*</span></label>
+                <label for="customer_name">مندوب الشركة <span class="req">*</span></label>
                 <input id="customer_name" name="customer_name" type="text" required list="rep-list"
                   placeholder="اكتب اسم المندوب" autocomplete="off" />
                 <datalist id="rep-list"></datalist>
               </div>
               <div>
-                <label for="transfer_date">تاريخ الترحيل / Transfer Date</label>
+                <label for="transfer_date">تاريخ الترحيل</label>
                 <input id="transfer_date" name="transfer_date" type="date" />
               </div>
               <div>
-                <label for="corresponding_date">الموافق / Corresponding Date</label>
+                <label for="corresponding_date">الموافق</label>
                 <input id="corresponding_date" name="corresponding_date" type="date" />
               </div>
               <div>
-                <label for="day_name">اليوم / Day</label>
+                <label for="day_name">اليوم</label>
                 <input id="day_name" name="day_name" type="text" readonly />
               </div>
               <div>
-                <label for="trailer_number">رقم التريلا / Trailer No.</label>
+                <label for="trailer_number">رقم التريلا</label>
                 <input id="trailer_number" name="trailer_number" type="text" />
               </div>
               <div>
-                <label for="car_count">عدد السيارات / Car Count</label>
+                <label for="car_count">عدد السيارات</label>
                 <input id="car_count" name="car_count" type="text" readonly />
               </div>
               <div>
-                <label for="branch_to">محولة إلى فرع / Branch <span class="req hidden" id="branchReq">*</span></label>
+                <label for="branch_to">محولة إلى فرع <span class="req hidden" id="branchReq">*</span></label>
                 <input id="branch_to" name="branch_to" type="text" required readonly list="branch-list" autocomplete="off" />
                 <datalist id="branch-list"></datalist>
               </div>
               <div style="grid-column:1/-1">
-                <label for="attachments">المرفقات / Attachments <span class="req hidden" id="attachReq">*</span></label>
+                <label for="attachments">المرفقات <span class="req hidden" id="attachReq">*</span></label>
                 <textarea id="attachments" name="attachments" rows="2"></textarea>
                 <div id="attachmentsManual" class="attach-choices hidden">
                   <label class="attach-opt">
@@ -307,7 +350,10 @@
                     <span>تسليم</span>
                   </label>
                 </div>
-                <div id="attachmentsDisplay" class="attach-choices hidden">
+              </div>
+              <div class="transfer-type-field">
+                <div id="attachmentsDisplay" class="attach-choices attach-seg hidden">
+                  <span class="seg-label">نوع الترحيل</span>
                   <label class="attach-opt">
                     <input type="radio" name="display_opt" value="داخلي" />
                     <span>داخلي</span>
@@ -353,22 +399,23 @@
           </section>
 
           <section class="card">
-            <h2>جدول السيارات — Vehicles</h2>
+            <h2>جدول السيارات</h2>
             <p class="hint" id="carsHint">الشاسية من Live Sheet · يمكن تعديل اللوحة والملاحظات قبل الطباعة</p>
             <div style="overflow-x:auto;margin-top:10px">
               <table class="cars-table">
                 <thead>
                   <tr>
                     <th>#</th>
-                    <th>الموديل / Model</th>
-                    <th>الشاسية / Chassis</th>
-                    <th>رقم اللوحة / Plate</th>
-                    <th>ملاحظات / Remarks</th>
+                    <th>الموديل</th>
+                    <th class="col-chassis">الشاسية</th>
+                    <th>رقم اللوحة</th>
+                    <th>ملاحظات</th>
                   </tr>
                 </thead>
                 <tbody id="carsBody"></tbody>
               </table>
             </div>
+            <button type="button" class="btn-add-car" id="btnAddCar">+ إضافة سيارة</button>
           </section>
 
           <div class="actions no-print">
@@ -386,7 +433,7 @@
             <img id="previewFormImage" src="../images/muthakara-tarhil-form.png" alt="مذكرة ترحيل" />
             <div id="overlayFields" class="overlay-layer"></div>
           </div>
-          <div class="actions no-print" style="margin-top:12px">
+          <div class="actions no-print co-preview-print">
             <button type="button" class="btn btn-primary" id="btnPrint2">🖨 طباعة A4</button>
           </div>
         </div>
@@ -403,7 +450,7 @@
       </div>
       <div class="vin-src-tabs hidden" id="vinSrcTabs" role="tablist">
         <button type="button" class="vin-src-tab is-active" data-vin-src="live" role="tab">Live Sheet</button>
-        <button type="button" class="vin-src-tab" data-vin-src="sales" role="tab">Sales Raw · غير معيّن</button>
+        <button type="button" class="vin-src-tab" data-vin-src="sales" role="tab">المبيعات الخام · غير معيّن</button>
         <span class="vin-src-meta" id="vinSrcMeta"></span>
       </div>
       <p class="vin-modal-note hidden" id="vinModalNote"></p>
@@ -420,27 +467,27 @@
     <div class="dts-modal-panel" role="dialog" aria-modal="true" aria-labelledby="dtsModalTitle">
       <div class="dts-modal-head">
         <div>
-          <h2 id="dtsModalTitle">Days to Sales — Assignment → Hanouf</h2>
-          <p class="hint">Unique VIN · Hanouf Sales Raw only</p>
+          <h2 id="dtsModalTitle">أيام حتى البيع — من التعيين حتى هنوف</h2>
+          <p class="hint">VIN فريد · مبيعات هنوف فقط</p>
         </div>
-        <button type="button" class="vin-modal-close" id="dtsModalClose" aria-label="Close">×</button>
+        <button type="button" class="vin-modal-close" id="dtsModalClose" aria-label="إغلاق">×</button>
       </div>
       <div class="dts-modal-filters">
-        <label>Company
-          <select id="dtsCoCompany"><option value="">All Companies</option></select>
+        <label>الشركة
+          <select id="dtsCoCompany"><option value="">كل الشركات</option></select>
         </label>
-        <label>Bucket
-          <select id="dtsCoBucket"><option value="">All</option></select>
+        <label>الفترة
+          <select id="dtsCoBucket"><option value="">الكل</option></select>
         </label>
-        <label>Status
+        <label>الحالة
           <select id="dtsCoStatus">
-            <option value="ALL">All</option>
-            <option value="SOLD">Sold</option>
-            <option value="PENDING">Pending</option>
+            <option value="ALL">الكل</option>
+            <option value="SOLD">مباع</option>
+            <option value="PENDING">معلّق</option>
           </select>
         </label>
-        <label class="dts-co-search">Search
-          <input type="search" id="dtsCoSearch" placeholder="Search VIN..." autocomplete="off" />
+        <label class="dts-co-search">بحث
+          <input type="search" id="dtsCoSearch" placeholder="ابحث برقم VIN" autocomplete="off" />
         </label>
       </div>
       <div class="dts-modal-summary" id="dtsCoSummary"></div>
@@ -449,12 +496,12 @@
           <thead>
             <tr>
               <th>VIN</th>
-              <th>Company</th>
-              <th>Assignment Date</th>
-              <th>Hanouf Sales Date</th>
-              <th class="num">Days to Sales</th>
-              <th>Bucket</th>
-              <th>Status</th>
+              <th>الشركة</th>
+              <th>تاريخ التعيين</th>
+              <th>تاريخ بيع هنوف</th>
+              <th class="num">الأيام حتى البيع</th>
+              <th>الفترة</th>
+              <th>الحالة</th>
             </tr>
           </thead>
           <tbody id="dtsCoTbody"></tbody>
@@ -467,6 +514,6 @@
   <script src="../scripts/muthakara-field-layout.js"></script>
   <script src="../scripts/check-note-field-layout.js"></script>
   <script src="shared.js?v=20261003scope2"></script>
-  <script src="coordinator.js?v=20261209f"></script>
+  <script src="coordinator.js?v=20261213e"></script>
 </body>
 </html>

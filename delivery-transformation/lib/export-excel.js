@@ -40,6 +40,15 @@ function saudiMonth(value) {
   return new Date(t + 3 * 60 * 60 * 1000).toISOString().slice(0, 7);
 }
 
+function saudiDay(value) {
+  const s = String(value || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  if (/T/.test(s) && /\+03:?00$/.test(s)) return s.slice(0, 10);
+  const t = Date.parse(s);
+  if (Number.isNaN(t)) return '';
+  return new Date(t + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
 function sheetName(name) {
   return String(name || 'Sheet').replace(/[\[\]\\/\*\?:]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 31) || 'Sheet';
 }
@@ -347,11 +356,28 @@ function buildArchiveWorkbook({ prints, carriers, cities }) {
     VIN: (p.vins || []).map((x) => x.vin || x).join(', '),
     'Printed by': p.printedBy || '',
     At: formatSaudi(p.at),
+    Version: p.editedFrom ? `Edit ${Number(p.revision) || 2}` : (p.supersededBy ? 'Original · replaced' : 'Original'),
+    'Edited by': p.editedBy || '',
+    'Edited at': p.editedAt ? formatSaudi(p.editedAt) : '',
+    Changes: Array.isArray(p.changes) ? p.changes.map((c) => `${c.field}: ${c.from || '—'} → ${c.to || '—'}`).join(' · ') : '',
     Note: p.note || p.notes || '',
     Source: p.source || '',
     'Updated by': p.updatedBy || '',
     'Updated at': p.updatedAt || '',
   })));
+  const changeRows = [];
+  (prints || []).forEach((p) => {
+    (Array.isArray(p.changes) ? p.changes : []).forEach((c) => changeRows.push({
+      Invoice: p.invoiceNumber || '',
+      Version: `Edit ${Number(p.revision) || 2}`,
+      'Edited by': p.editedBy || '',
+      'Edited at': p.editedAt ? formatSaudi(p.editedAt) : formatSaudi(p.at),
+      Field: c.field,
+      Before: c.from || '',
+      After: c.to || '',
+    }));
+  });
+  if (changeRows.length) appendSheet(wb, 'Reprint changes', changeRows);
   appendSheet(wb, 'Companies', (carriers || []).map((name) => ({ Company: name })));
   appendSheet(wb, 'Cities', (cities || []).map((name) => ({ City: name })));
   return wb;
@@ -540,6 +566,7 @@ module.exports = {
   stamp,
   formatSaudi,
   saudiMonth,
+  saudiDay,
   writeBuffer,
   appendSheet,
   liveSheetRows,

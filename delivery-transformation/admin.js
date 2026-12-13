@@ -64,6 +64,8 @@
   let dash = null;
   let perf = null;
   let empMonth = '';
+  let renderedOpsMonth = '';
+  let dashSeq = 0;
   let kpiOpenId = '';
   let kpiData = null;
   let kpiExpanded = false;
@@ -80,15 +82,33 @@
   let dashRev = '';
   const LIVE_TTL = 60000;
   const MONTH_KEY = 'dtx-lx-month';
-  try {
-    const savedMonth = localStorage.getItem(MONTH_KEY);
-    if (/^\d{4}-\d{2}$/.test(savedMonth)) empMonth = savedMonth;
-  } catch (_) { /* ignore */ }
+  function riyadhYm() {
+    return new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 7);
+  }
+  function readStoredMonth() {
+    try {
+      const urlMonth = new URLSearchParams(location.search).get('month') || '';
+      if (/^\d{4}-\d{2}$/.test(urlMonth)) return urlMonth;
+      const savedMonth = localStorage.getItem(MONTH_KEY) || '';
+      if (/^\d{4}-\d{2}$/.test(savedMonth)) return savedMonth;
+    } catch (_) { /* ignore */ }
+    return riyadhYm();
+  }
+  empMonth = readStoredMonth();
 
   function currentYm() {
-    if (/^\d{4}-\d{2}$/.test(empMonth)) return empMonth;
-    if (slaDash && /^\d{4}-\d{2}$/.test(slaDash.month)) return slaDash.month;
-    return new Date().toISOString().slice(0, 7);
+    return /^\d{4}-\d{2}$/.test(empMonth) ? empMonth : riyadhYm();
+  }
+
+  function rememberMonth(ym) {
+    try { localStorage.setItem(MONTH_KEY, ym); } catch (_) { /* ignore */ }
+    try {
+      const url = new URL(location.href);
+      if (url.searchParams.get('month') !== ym) {
+        url.searchParams.set('month', ym);
+        history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+      }
+    } catch (_) { /* ignore */ }
   }
 
   function ymOfIso(iso) {
@@ -303,7 +323,7 @@
       <div class="kpi"><strong>${esc(memos)}</strong><span>Memos · ${esc(monthLabel(ym) || ym)}</span></div>`;
     const btn = $('kpi-drivers');
     if (btn) btn.addEventListener('click', openAllDrivers);
-    $('dash-sync').textContent = new Date(dash.at).toLocaleTimeString();
+    $('dash-sync').textContent = new Date().toLocaleTimeString();
   }
 
   function renderBackup() {
@@ -616,22 +636,57 @@
       </dl>`;
   }
 
+  function weightKey(el) {
+    const key = String((el && el.dataset && el.dataset.k) || '').trim();
+    if (!key || key === 'undefined') return '';
+    return key;
+  }
+
+  function weightNumber(el) {
+    if (el.validity && el.validity.badInput) return null;
+    const raw = String(el.value == null ? '' : el.value).trim();
+    if (!/^\d+(\.\d+)?$/.test(raw)) return null;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return n;
+  }
+
   function readWeightForm() {
     const weights = {};
     const enabled = {};
-    document.querySelectorAll('.wgt-input').forEach((el) => { weights[el.dataset.k] = Number(el.value) || 0; });
-    document.querySelectorAll('.wgt-on').forEach((el) => { enabled[el.dataset.k] = el.checked; });
-    return { weights, enabled };
+    const invalid = [];
+    document.querySelectorAll('.wgt-input').forEach((el) => {
+      const key = weightKey(el);
+      if (!key) return;
+      const n = weightNumber(el);
+      if (n == null) invalid.push(key);
+      else weights[key] = n;
+    });
+    document.querySelectorAll('.wgt-on').forEach((el) => {
+      const key = weightKey(el);
+      if (!key) return;
+      enabled[key] = el.checked;
+    });
+    return { weights, enabled, invalid };
   }
 
   function updateWeightTotal() {
-    const { weights, enabled } = readWeightForm();
-    const total = Object.keys(weights).reduce((s, k) => s + (enabled[k] ? Number(weights[k]) || 0 : 0), 0);
-    if ($('weight-total')) $('weight-total').textContent = `${total}%`;
-    if ($('weight-error')) {
-      $('weight-error').textContent = total === 100 ? '' : `Total must be 100% (now ${total}%).`;
-      $('weight-error').classList.toggle('ekpi-err', total !== 100);
+    const { weights, enabled, invalid } = readWeightForm();
+    const total = Object.keys(weights).reduce((s, k) => s + (enabled[k] ? weights[k] : 0), 0);
+    const badNumber = invalid.length > 0;
+    const ok = !badNumber && total === 100;
+    if ($('weight-total')) {
+      $('weight-total').textContent = `${total}%`;
+      $('weight-total').classList.toggle('ekpi-err', !ok);
     }
+    if ($('weight-error')) {
+      $('weight-error').textContent = badNumber
+        ? 'Enter a number that is 0 or more. Text and negative numbers are not allowed.'
+        : (total === 100 ? '' : `Total weight ${total}%. Enabled weights must total exactly 100% before save.`);
+      $('weight-error').classList.toggle('ekpi-err', !ok);
+    }
+    if ($('weight-save')) $('weight-save').disabled = !ok;
+    return ok;
   }
 
   function renderWeightForm(data) {
@@ -652,9 +707,10 @@
   }
 
   async function saveWeights() {
-    $('weight-error').textContent = '';
+    if (!updateWeightTotal()) return;
+    const { weights, enabled } = readWeightForm();
     try {
-      await api('/kpi/weights', { method: 'PUT', json: readWeightForm() });
+      await api('/kpi/weights', { method: 'PUT', json: { weights, enabled } });
       toast('KPI weights saved');
       updateWeightTotal();
       if (kpiOpenId) await loadEmployeeKpi();
@@ -684,6 +740,22 @@
     if (p && p.editedFrom) return `Edited · rev ${printRevision(p)}`;
     if (p && p.supersededBy) return 'Original';
     return 'Original';
+  }
+
+  function printChangeCount(p) {
+    const n = Array.isArray(p && p.changes) ? p.changes.length : 0;
+    if (!Array.isArray(p && p.changes)) return 'Reprint';
+    if (!n) return 'Reprint · no changes';
+    return n === 1 ? '1 change' : `${n} changes`;
+  }
+
+  function printChangesHtml(p) {
+    if (!p || !p.editedFrom) return '';
+    const list = Array.isArray(p.changes) ? p.changes : null;
+    if (!list) return '<p class="arch-chg-none">Reprinted before change tracking was added.</p>';
+    if (!list.length) return '<p class="arch-chg-none">Reprinted with no changes.</p>';
+    return `<table class="arch-chg"><thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead><tbody>${list.map((c) => `
+      <tr><td>${esc(c.field)}</td><td class="arch-chg-from">${esc(c.from || '—')}</td><td class="arch-chg-to">${esc(c.to || '—')}</td></tr>`).join('')}</tbody></table>`;
   }
 
   function filteredPrints() {
@@ -729,7 +801,7 @@
       const who = edited ? `${p.editedBy || p.printedBy || '—'} · edit` : (p.printedBy || '—');
       return `<tr data-print-id="${esc(p.id)}" class="${edited ? 'arch-row-edit' : (p.supersededBy ? 'arch-row-old' : '')}">
         <td>${esc(fmtWhen(p.at))}</td>
-        <td><span class="arch-ver ${edited ? 'arch-ver--edit' : 'arch-ver--old'}">${esc(printVersionLabel(p))}</span></td>
+        <td><span class="arch-ver ${edited ? 'arch-ver--edit' : 'arch-ver--old'}">${esc(printVersionLabel(p))}</span>${edited ? `<div class="arch-chg-count">${esc(printChangeCount(p))}</div>` : ''}</td>
         <td>${esc(printKindLabel(p))}</td>
         <td>${esc(p.invoiceNumber || '—')}</td>
         <td>${esc(p.company || '—')}</td>
@@ -768,8 +840,9 @@
       return `<article class="arch-ver-card ${p.id === print.id ? 'is-current' : ''}">
         <b>${esc(printVersionLabel(p))}</b>
         <span>${esc(fmtWhen(p.at))}${edited && p.editedBy ? ` · ${esc(p.editedBy)}` : p.printedBy ? ` · ${esc(p.printedBy)}` : ''}</span>
-        <span>${esc(p.company || '—')} · ${esc(p.city || '—')}</span>
+        <span>${esc(p.company || '—')} · ${esc(p.city || '—')}${p.invoiceNumber ? ` · invoice ${esc(p.invoiceNumber)}` : ''}</span>
         <span class="detail-vin">${esc(pvins || '—')}</span>
+        ${printChangesHtml(p)}
       </article>`;
     }).join('')}</div>` : '';
     openDrawer(`
@@ -781,6 +854,7 @@
         <button type="button" class="btn" id="detail-close">Close</button>
       </div>
       ${familyHtml}
+      ${family.length > 1 ? '' : printChangesHtml(print)}
       <form id="arch-edit-form" class="arch-edit-form">
         <p class="hint">${esc(printVersionLabel(print))} · ${esc(printKindLabel(print))} · ${esc(print.printedBy || '—')} · ${esc(fmtWhen(print.at))}${print.editedBy ? ` · edited by ${esc(print.editedBy)}` : ''}</p>
         <label>Invoice
@@ -1199,7 +1273,7 @@
   function setDashMonth(ym) {
     empMonth = ym || currentYm();
     liveAt = 0;
-    try { localStorage.setItem(MONTH_KEY, empMonth); } catch (_) { /* ignore */ }
+    rememberMonth(empMonth);
     syncMonthInputs();
     if (typeof window.__dtxReloadVins === 'function') window.__dtxReloadVins();
     return loadDash().then(() => loadGive().catch(() => {}));
@@ -1284,10 +1358,17 @@
     });
   }
 
+  function isDeliveredSheetStatus(status) {
+    const s = String(status || '').trim();
+    const lower = s.toLowerCase();
+    return lower === 'claimed' || lower === 'psfu' || s === 'تم التسليم';
+  }
+
   function isOpenVsndRow(v, month) {
-    const p = String((v.raw && v.raw.proformaDate) || '').slice(0, 10);
+    const p = String((v.raw && v.raw.proformaDate) || '').trim().slice(0, 10);
     const inv = String((v.raw && v.raw.invoiceDate) || '').trim();
-    return !!(p && p.slice(0, 7) === month && !inv);
+    const status = String((v.ops && v.ops.opsStatus) || '').trim();
+    return !!(p && p.slice(0, 7) === month && !inv && !isDeliveredSheetStatus(status));
   }
 
   /** Stock In / Out (Live Sheet · location 7022), الناقل delivery time, Company × City. See admin-insights.js. */
@@ -1407,9 +1488,8 @@
 
   async function openVsndStatusDetail(status) {
     const cal = slaDash && slaDash.calendar;
-    const month = (cal && cal.month) || empMonth || '';
+    const month = (cal && cal.month) || currentYm();
     const qs = new URLSearchParams();
-    if (month) qs.set('month', month);
     const statusFilter = status === '(blank)' ? '' : status;
     if (statusFilter) qs.set('status', statusFilter);
     openDrawer(`
@@ -1436,7 +1516,7 @@
       <div class="drawer-head vsnd-sheet-head">
         <div>
           <h2>${esc(label)}</h2>
-          <p class="sub">${esc(monthNote)} · ${rows.length} open VSND VIN(s) · Col P · no Col V · Live Sheet details</p>
+          <p class="sub">${esc(monthNote)} · ${rows.length === 1 ? '1 open VIN' : `${rows.length} open VINs`} · Proforma this month, no invoice, not CLAIMED / PSFU / تم التسليم · same VINs as VSND by Status</p>
         </div>
         <button type="button" class="btn" id="detail-close">Close</button>
       </div>
@@ -1520,13 +1600,14 @@
           <em>Current Month · Col V or CLAIMED / PSFU / تم التسليم</em>
         </div>`;
     }
+    const openVsnd = Number(a.vsndTotal != null ? a.vsndTotal : (cal.notDelivered || 0));
     if (vsndEl) {
       vsndEl.innerHTML = `
         <span class="vsnd-pill-ico" aria-hidden="true">⏳</span>
         <div>
           <span class="vsnd-pill-lbl">Not Delivered (VSND)</span>
-          <strong>${esc(cal.notDelivered || 0)}</strong>
-          <em>Current Month · Col P · no V</em>
+          <strong>${esc(openVsnd)}</strong>
+          <em>Open VSND · Proforma this month · no invoice · not CLAIMED / PSFU / تم التسليم</em>
         </div>`;
       vsndEl.classList.add('is-hit');
       vsndEl.title = 'Open all open VSND VINs';
@@ -2135,6 +2216,13 @@
     return '#ef4444';
   }
 
+  function accuracyMean(users) {
+    const rows = users || [];
+    if (!rows.length) return 0;
+    const sum = rows.reduce((s, u) => s + (Number(u.score) || 0), 0);
+    return Math.round(sum / rows.length);
+  }
+
   function renderEntryAccuracy(data) {
     const host = $('vsnd-aging-body');
     if (!host) return;
@@ -2142,11 +2230,11 @@
       host.innerHTML = '<p class="chart-empty" style="margin:0;font-size:.75rem">No accuracy data</p>';
       return;
     }
-    const avg = data.avg != null ? data.avg : 0;
+    const avg = accuracyMean(data.users);
     host.innerHTML = `
       <div class="acc-head">
-        <div class="acc-avg" title="Team average (users with VINs)">
-          <span>Avg</span><strong style="color:${accuracyColor(avg)}">${esc(avg)}</strong><em>/100</em>
+        <div class="acc-avg" title="Unweighted mean of the row scores below">
+          <span>Mean</span><strong style="color:${accuracyColor(avg)}">${esc(avg)}</strong><em>/100</em>
         </div>
         <button type="button" class="btn inv-more" id="acc-more-details">More details</button>
       </div>
@@ -2177,7 +2265,7 @@
       <div class="drawer-head vsnd-sheet-head">
         <div>
           <h2>${esc(title)}</h2>
-          <p class="sub">Avg ${esc(data.avg || 0)}/100 · ${esc(data.totalMissing || 0)} missing field(s) · month ${esc(data.month || '—')}</p>
+          <p class="sub">Mean of these scores ${esc(accuracyMean(users))}/100 · ${esc(data.totalMissing || 0)} missing field(s) · month ${esc(data.month || '—')}</p>
         </div>
         <button type="button" class="btn" id="detail-close">Close</button>
       </div>
@@ -2634,6 +2722,7 @@
 
   async function loadDash({ silent = false } = {}) {
     if (silent && dashInFlight) return;
+    const seq = ++dashSeq;
     dashInFlight = true;
     try {
       if (!isCollector(getUser()) || !getToken()) {
@@ -2641,6 +2730,7 @@
         return;
       }
       if (!empMonth) empMonth = currentYm();
+      syncMonthInputs();
       const monthQs = empMonth ? `?month=${encodeURIComponent(empMonth)}` : '';
       const liveQs = `${monthQs}${liveRev ? `${monthQs ? '&' : '?'}rev=${encodeURIComponent(liveRev)}` : ''}`;
       const [dashData, perfData, slaData, backupData, invData] = await Promise.all([
@@ -2660,26 +2750,25 @@
         } else if (live && live.rev) liveRev = live.rev;
         return res;
       });
+      if (seq !== dashSeq) return;
       const dashUnchanged = !!(dashData && dashData.unchanged);
       if (!dashUnchanged) dash = dashData;
       if (dashData && dashData.rev) dashRev = dashData.rev;
-      if (perfData) {
-        perf = perfData;
-        empMonth = perfData.month || empMonth;
-      }
-      if (slaData) {
-        slaDash = slaData;
-        empMonth = slaData.month || empMonth;
-      }
+      if (perfData) perf = perfData;
+      if (slaData) slaDash = slaData;
       if (backupData) backup = backupData;
       inventoryDash = invData;
       syncMonthInputs();
-      if (dashUnchanged) {
+      if ($('dash-sync')) $('dash-sync').textContent = new Date().toLocaleTimeString();
+      const monthNow = currentYm();
+      const monthChanged = monthNow !== renderedOpsMonth;
+      if (dashUnchanged && !monthChanged) {
         renderBackup();
         if (perfData) renderEmployees();
         if (slaData) renderSchedule();
         return;
       }
+      renderedOpsMonth = monthNow;
       renderKpis();
       renderBackup();
       renderAttendance();
@@ -2700,7 +2789,7 @@
       }
       throw err;
     } finally {
-      dashInFlight = false;
+      if (seq === dashSeq) dashInFlight = false;
     }
   }
 
@@ -2740,6 +2829,57 @@
     await loadPasswords();
   }
 
+  async function loadUsers() {
+    const data = await api('/admin/users');
+    const body = $('user-body');
+    if (!body) return;
+    const pageLabel = { employee: 'Employee', coordinator: 'Coordinator', tracker: 'Tracker' };
+    body.innerHTML = (data.users || []).map((u) => `<tr>
+      <td>${esc(u.name)}</td>
+      <td>${esc(u.id)}</td>
+      <td>${esc((u.pages || []).map((p) => pageLabel[p] || p).join(', ') || '—')}</td>
+      <td>${u.builtIn ? 'Built in' : 'Added'}</td>
+    </tr>`).join('') || '<tr><td colspan="4">No users yet</td></tr>';
+  }
+
+  async function addUser() {
+    const hint = $('user-hint');
+    const name = String(($('user-name') && $('user-name').value) || '').trim();
+    const username = String(($('user-id') && $('user-id').value) || '').trim().toLowerCase();
+    const password = String(($('user-pass') && $('user-pass').value) || '').trim();
+    const pages = ['employee', 'coordinator', 'tracker'].filter((key) => {
+      const box = $(`user-page-${key}`);
+      return box && box.checked;
+    });
+    if (hint) hint.textContent = '';
+    if (!name) { if (hint) hint.textContent = 'Type a name'; return; }
+    if (!/^[a-z][a-z0-9]{1,31}$/.test(username)) {
+      if (hint) hint.textContent = 'Username must start with a letter and use only letters and numbers';
+      return;
+    }
+    if (password.length < 4) { if (hint) hint.textContent = 'Use at least 4 characters'; return; }
+    if (!pages.length) { if (hint) hint.textContent = 'Choose at least one page'; return; }
+    const btn = $('user-save');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api('/admin/users', { method: 'POST', json: { name, username, password, pages } });
+      if ($('user-name')) $('user-name').value = '';
+      if ($('user-id')) $('user-id').value = '';
+      if ($('user-pass')) $('user-pass').value = '';
+      ['employee', 'coordinator', 'tracker'].forEach((key) => {
+        const box = $(`user-page-${key}`);
+        if (box) box.checked = false;
+      });
+      if (hint) hint.textContent = `Added ${res.user.name}. They sign in on ${res.user.page}.`;
+      toast(`User ${res.user.name} added`);
+      await loadUsers();
+    } catch (err) {
+      if (hint) hint.textContent = err.message || 'Could not add that user';
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
   if ($('pw-save')) {
     $('pw-save').addEventListener('click', () => {
       savePassword().catch((err) => {
@@ -2747,18 +2887,34 @@
       });
     });
   }
+  if ($('user-save')) {
+    $('user-save').addEventListener('click', () => addUser());
+  }
 
   function setTab(tab) {
     document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
     document.querySelectorAll('.panel-tab').forEach((p) => p.classList.toggle('active', p.id === `tab-${tab}`));
     document.body.classList.toggle('vsnd-screen', tab === 'dash');
     if (tab === 'weights') loadWeights().catch((err) => { if ($('weight-error')) $('weight-error').textContent = err.message; });
-    if (tab === 'schedule') loadSlaConfig().catch((err) => { if ($('sla-error')) $('sla-error').textContent = err.message; });
-    if (tab === 'assign') loadAutoAssign().catch((err) => { if ($('aa-hint')) $('aa-hint').textContent = err.message; });
+    if (tab === 'schedule') {
+      if (!slaConfigState && $('sla-body')) $('sla-body').innerHTML = '<tr><td colspan="7">Loading SLA rules…</td></tr>';
+      if (!slaConfigState && $('sla-delivery-form')) $('sla-delivery-form').innerHTML = '<p class="hint">Loading delivery SLA…</p>';
+      loadSlaConfig().catch((err) => { if ($('sla-error')) $('sla-error').textContent = err.message; });
+    }
+    if (tab === 'assign') {
+      if (!autoAssign) {
+        if ($('aa-employees')) $('aa-employees').innerHTML = '<span class="hint">Loading employees…</span>';
+        if ($('aa-types')) $('aa-types').innerHTML = '<span class="hint">Loading sales types…</span>';
+        if ($('aa-advisor-body')) $('aa-advisor-body').innerHTML = '<tr><td colspan="3">Loading rules…</td></tr>';
+        if ($('aa-exclude-body')) $('aa-exclude-body').innerHTML = '<tr><td colspan="3">Loading blocks…</td></tr>';
+      }
+      loadAutoAssign().catch((err) => { if ($('aa-hint')) $('aa-hint').textContent = err.message; });
+    }
     if (tab === 'give') loadGive().catch((err) => { if ($('give-hint')) $('give-hint').textContent = err.message; });
     if (tab === 'org') loadOrg().catch((err) => { if ($('org-hint')) $('org-hint').textContent = err.message; });
     if (tab === 'archive') renderPrints();
     if (tab === 'passwords') loadPasswords().catch((err) => { if ($('pw-hint')) $('pw-hint').textContent = err.message; });
+    if (tab === 'users') loadUsers().catch((err) => { if ($('user-hint')) $('user-hint').textContent = err.message; });
   }
 
   let orgData = { cities: [], companies: [] };
@@ -2778,12 +2934,14 @@
     };
     const cities = (orgData.cities || []).filter(match);
     const cityName = (id) => (orgData.cities.find((c) => c.id === id) || {}).name || '';
+    const cityRows = cities.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.country || '')}</td><td>${orgActive(c) ? 'Active' : 'Inactive'}</td><td><button type="button" class="btn" data-org-edit="city" data-id="${esc(c.id)}">Edit</button></td></tr>`).join('');
     $('org-cities').innerHTML = `<thead><tr><th>City</th><th>Country</th><th>Status</th><th></th></tr></thead><tbody>${
-      cities.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.country || '')}</td><td>${orgActive(c) ? 'Active' : 'Inactive'}</td><td><button type="button" class="btn" data-org-edit="city" data-id="${esc(c.id)}">Edit</button></td></tr>`).join('')
+      cityRows || `<tr><td colspan="4">${(orgData.cities || []).length ? 'No cities match.' : 'No cities yet.'}</td></tr>`
     }</tbody>`;
     const companies = (orgData.companies || []).filter((c) => match({ ...c, country: cityName(c.cityId) }));
+    const companyRows = companies.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.code || '')}</td><td>${esc(cityName(c.cityId) || '—')}</td><td>${orgActive(c) ? 'Active' : 'Inactive'}</td><td><button type="button" class="btn" data-org-edit="company" data-id="${esc(c.id)}">Edit</button></td></tr>`).join('');
     $('org-companies').innerHTML = `<thead><tr><th>Company</th><th>Code</th><th>City</th><th>Status</th><th></th></tr></thead><tbody>${
-      companies.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.code || '')}</td><td>${esc(cityName(c.cityId) || '—')}</td><td>${orgActive(c) ? 'Active' : 'Inactive'}</td><td><button type="button" class="btn" data-org-edit="company" data-id="${esc(c.id)}">Edit</button></td></tr>`).join('')
+      companyRows || `<tr><td colspan="5">${(orgData.companies || []).length ? 'No companies match.' : 'No companies yet.'}</td></tr>`
     }</tbody>`;
     const sel = $('org-city-select');
     if (sel) {
@@ -2793,8 +2951,36 @@
     }
   }
 
-  async function loadOrg() {
-    orgData = await api('/org');
+  function mergeOrgLists(org, meta) {
+    const cities = ((org && org.cities) || []).map((c) => ({ ...c }));
+    const cityNames = new Set(cities.map((c) => String(c.name || '').trim().toLowerCase()));
+    (meta && meta.transferCities || []).forEach((name) => {
+      const n = String(name || '').trim();
+      if (!n || cityNames.has(n.toLowerCase())) return;
+      cityNames.add(n.toLowerCase());
+      cities.push({ id: `meta:${n}`, name: n, country: 'Saudi Arabia', active: true, fromMeta: true });
+    });
+    const companies = ((org && org.companies) || []).map((c) => ({ ...c }));
+    const coNames = new Set(companies.map((c) => String(c.name || '').trim().toLowerCase()));
+    (meta && meta.carriers || []).forEach((name) => {
+      const n = String(name || '').trim();
+      if (!n || coNames.has(n.toLowerCase())) return;
+      coNames.add(n.toLowerCase());
+      companies.push({ id: `meta-co:${n}`, name: n, code: '', cityId: '', active: true, fromMeta: true });
+    });
+    return { cities, companies };
+  }
+
+  async function loadOrg({ quiet = false } = {}) {
+    if (!quiet) {
+      if ($('org-cities')) $('org-cities').innerHTML = '<tbody><tr><td colspan="4">Loading cities…</td></tr></tbody>';
+      if ($('org-companies')) $('org-companies').innerHTML = '<tbody><tr><td colspan="5">Loading companies…</td></tr></tbody>';
+    }
+    const [org, meta] = await Promise.all([
+      api('/org'),
+      (window.DTXLive && DTXLive.loadMeta ? DTXLive.loadMeta() : api('/meta')),
+    ]);
+    orgData = mergeOrgLists(org, meta);
     renderOrg();
   }
 
@@ -2802,7 +2988,7 @@
     const form = $(kind === 'city' ? 'org-city-form' : 'org-company-form');
     const row = (kind === 'city' ? orgData.cities : orgData.companies).find((item) => item.id === id);
     if (!form || !row) return;
-    form.elements.id.value = row.id;
+    form.elements.id.value = row.fromMeta ? '' : row.id;
     form.elements.name.value = row.name || '';
     if (form.elements.country) form.elements.country.value = row.country || 'Saudi Arabia';
     if (form.elements.code) form.elements.code.value = row.code || '';
@@ -2819,20 +3005,31 @@
     if (kind === 'city') body.country = form.elements.country.value;
     if (kind === 'company') {
       body.code = form.elements.code.value;
-      body.cityId = form.elements.cityId.value;
+      body.cityId = await ensureOrgCityId(form.elements.cityId.value);
     }
+    if (String(body.id || '').startsWith('meta')) body.id = '';
     if (body.id && body.active === false && !window.confirm('Deactivate this record? History stays.')) return;
-    const data = await api(kind === 'city' ? '/org/cities' : '/org/companies', { method: 'POST', json: body });
-    orgData = { cities: data.cities || [], companies: data.companies || [] };
+    await api(kind === 'city' ? '/org/cities' : '/org/companies', { method: 'POST', json: body });
     form.reset();
     form.elements.id.value = '';
     if (form.elements.country) form.elements.country.value = 'Saudi Arabia';
     if (form.elements.active) form.elements.active.value = 'true';
-    renderOrg();
+    await loadOrg({ quiet: true });
     if ($('org-hint')) $('org-hint').textContent = 'Saved. Stock eligibility is unchanged.';
   }
 
+  async function ensureOrgCityId(cityId) {
+    const id = String(cityId || '');
+    if (!id.startsWith('meta:')) return id;
+    const name = id.slice(5);
+    const existing = (orgData.cities || []).find((c) => c.name === name && c.id && !String(c.id).startsWith('meta'));
+    if (existing) return existing.id;
+    const created = await api('/org/cities', { method: 'POST', json: { name, country: 'Saudi Arabia', active: true } });
+    return (created.city && created.city.id) || '';
+  }
+
   let giveEmployees = [];
+  let giveSuggest = new Map();
 
   function giveVinList(text) {
     return [...new Set(String(text || '').toUpperCase().split(/[^A-Z0-9]+/).filter((s) => s.length >= 8))];
@@ -2866,30 +3063,66 @@
       const m = ymOfIso(r.proformaDate);
       return !ym || m === ym || m === prev;
     });
+    giveSuggest = new Map(rows.map((r) => [String(r.vin || '').toUpperCase(), r.suggestedEmployeeId || '']));
     body.innerHTML = rows.map((r) => `<tr>
       <td>${esc(r.vin)}</td>
       <td>${esc(r.salesType || '')}</td>
       <td>${esc(r.salesAdvisor || '')}</td>
       <td>${esc(r.proformaDate || '')}</td>
       <td>${esc(r.suggestedEmployeeName || '—')}</td>
-      <td><select class="give-row-emp" data-vin="${esc(r.vin)}">${giveOptions('')}</select></td>
+      <td><select class="give-row-emp" data-vin="${esc(r.vin)}" data-cancel="${r.cancelChanged ? '1' : '0'}">${giveOptions(r.suggestedEmployeeId || '')}</select></td>
     </tr>`).join('') || `<tr><td colspan="6">No VINs waiting in ${esc(monthLabel(ym) || ym)} or ${esc(monthLabel(prev) || prev)}. Type a VIN above to assign it now.</td></tr>`;
-    body.querySelectorAll('.give-row-emp').forEach((sel) => {
-      sel.addEventListener('change', () => {
-        if (!sel.value) return;
-        assignGiven([sel.dataset.vin], sel.value).catch((err) => alert(err.message || 'Could not assign'));
+    body.querySelectorAll('.give-row-emp').forEach((rowSel) => {
+      rowSel.addEventListener('change', () => {
+        if (!rowSel.value) return;
+        assignGiven([rowSel.dataset.vin], rowSel.value).catch((err) => alert(err.message || 'Could not assign'));
       });
     });
+    const autoHint = $('give-auto-hint');
+    if (autoHint) {
+      const ready = rows.filter((r) => r.suggestedEmployeeId && !r.cancelChanged).length;
+      autoHint.textContent = ready
+        ? `${ready} waiting VIN${ready === 1 ? '' : 's'} already have a suggested employee.`
+        : 'No suggested employee yet. Save the Auto assign rules, then open this list again.';
+    }
+  }
+
+  function giveVinMessage(raw) {
+    return String(raw || '').trim() ? 'No valid VIN found' : 'Type at least one VIN';
   }
 
   async function assignGiven(vins, employeeId) {
     const hint = $('give-hint');
-    if (!vins.length) throw new Error('Type at least one VIN');
+    if (!vins.length) throw new Error(giveVinMessage($('give-vins') && $('give-vins').value));
     if (!employeeId) throw new Error('Choose an employee');
     if (hint) hint.textContent = 'Assigning…';
     const res = await api('/assignment/give', { method: 'POST', json: { vins, employeeId, guestExp: !!($('give-guest') && $('give-guest').checked) } });
     const ok = (res.results || []).filter((r) => r.ok);
     const msg = `${ok.length} assigned`;
+    if (hint) hint.textContent = msg;
+    toast(msg);
+    await loadGive();
+  }
+
+  async function assignSuggested() {
+    const hint = $('give-auto-hint');
+    const items = [...document.querySelectorAll('#give-pending .give-row-emp')].map((sel) => ({
+      vin: sel.dataset.vin,
+      employeeId: sel.value,
+      cancel: sel.dataset.cancel === '1',
+    })).filter((it) => it.vin && it.employeeId && !it.cancel);
+    if (!items.length) {
+      if (hint) hint.textContent = 'No suggested employee is ready to assign';
+      return;
+    }
+    if (hint) hint.textContent = 'Assigning…';
+    const res = await api('/assignment/confirm', {
+      method: 'POST',
+      json: { vins: items.map((it) => it.vin), items },
+    });
+    const ok = (res.results || []).filter((r) => r.ok);
+    const fail = (res.results || []).filter((r) => !r.ok);
+    const msg = `${ok.length} assigned${fail.length ? ` · ${fail.length} skipped` : ''}`;
     if (hint) hint.textContent = msg;
     toast(msg);
     await loadGive();
@@ -2982,10 +3215,11 @@
     const excludes = (autoAssign && autoAssign.excludes) || [];
     const fallbackEmployeeId = String(($('aa-fallback') && $('aa-fallback').value) || '').trim();
     const advisorOnlyIds = [...document.querySelectorAll('.aa-only:checked')].map((el) => el.value);
-    await api('/auto-assign', { method: 'PUT', json: { employees, salesTypes, advisors, excludes, fallbackEmployeeId, advisorOnlyIds } });
-    toast('Auto assign saved');
+    const res = await api('/auto-assign', { method: 'PUT', json: { employees, salesTypes, advisors, excludes, fallbackEmployeeId, advisorOnlyIds } });
+    const n = (res && res.autoAssigned) || 0;
+    toast(n ? `Auto assign saved · ${n} waiting VIN(s) assigned now` : 'Auto assign saved');
     await loadAutoAssign();
-    if ($('aa-hint')) $('aa-hint').textContent = 'Saved. The next Assignment confirm uses these rules.';
+    if ($('aa-hint')) $('aa-hint').textContent = `Saved. The rules apply right away${n ? ` (${n} waiting VIN(s) assigned)` : ''} and on every Sales Raw upload and Hanouf assign.`;
   }
 
   document.querySelectorAll('.tab-btn').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
@@ -3030,22 +3264,85 @@
     });
   }
 
+  function aaErr(id, msg) {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = msg || '';
+    el.classList.toggle('ekpi-err', !!msg);
+  }
+
+  if ($('give-auto')) {
+    $('give-auto').addEventListener('click', () => {
+      assignSuggested().catch((err) => {
+        const hint = $('give-auto-hint');
+        if (hint) hint.textContent = err.message || 'Could not assign';
+      });
+    });
+  }
   if ($('give-form')) {
     $('give-form').addEventListener('submit', (e) => {
       e.preventDefault();
-      const vins = giveVinList($('give-vins').value);
+      const raw = $('give-vins').value;
+      const vins = giveVinList(raw);
+      const hint = $('give-hint');
+      if (hint) hint.classList.remove('ekpi-err');
+      if (!vins.length) {
+        if (hint) {
+          hint.textContent = giveVinMessage(raw);
+          hint.classList.add('ekpi-err');
+        }
+        return;
+      }
+      if (!$('give-employee').value) {
+        const items = vins.map((vin) => ({ vin, employeeId: giveSuggest.get(vin) || '' }));
+        const ready = items.filter((it) => it.employeeId);
+        if (!ready.length || ready.length !== vins.length) {
+          if (hint) {
+            hint.textContent = 'Choose an employee, or use Assign suggested for VINs already on the waiting list';
+            hint.classList.add('ekpi-err');
+          }
+          return;
+        }
+        api('/assignment/confirm', { method: 'POST', json: { vins, items: ready } }).then((res) => {
+          const ok = (res.results || []).filter((r) => r.ok).length;
+          $('give-vins').value = '';
+          if (hint) {
+            hint.classList.remove('ekpi-err');
+            hint.textContent = `${ok} assigned from the auto-assign rules`;
+          }
+          toast(`${ok} assigned`);
+          return loadGive();
+        }).catch((err) => {
+          if (hint) {
+            hint.textContent = err.message || 'Could not assign';
+            hint.classList.add('ekpi-err');
+          }
+        });
+        return;
+      }
       assignGiven(vins, $('give-employee').value).then(() => {
         $('give-vins').value = '';
+        if (hint) hint.classList.remove('ekpi-err');
       }).catch((err) => {
-        if ($('give-hint')) $('give-hint').textContent = err.message || 'Could not assign';
-        alert(err.message || 'Could not assign');
+        if (hint) {
+          hint.textContent = err.message || 'Could not assign';
+          hint.classList.add('ekpi-err');
+        }
       });
     });
   }
   if ($('aa-type-add')) {
     $('aa-type-add').addEventListener('click', () => {
       const name = String(($('aa-type-new') && $('aa-type-new').value) || '').trim();
-      if (!name || !autoAssign) return;
+      if (!autoAssign) {
+        aaErr('aa-type-err', 'Still loading. Try again in a moment.');
+        return;
+      }
+      if (!name) {
+        aaErr('aa-type-err', 'Type a sales type before adding it.');
+        return;
+      }
+      aaErr('aa-type-err', '');
       if (!autoAssign.salesTypes.includes(name)) autoAssign.salesTypes.push(name);
       if (!autoAssign.selectedSalesTypes.includes(name)) autoAssign.selectedSalesTypes.push(name);
       $('aa-type-new').value = '';
@@ -3054,11 +3351,18 @@
   }
   if ($('aa-advisor-add')) {
     $('aa-advisor-add').addEventListener('click', () => {
-      if (!autoAssign) return;
+      if (!autoAssign) {
+        aaErr('aa-advisor-err', 'Still loading. Try again in a moment.');
+        return;
+      }
       const advisor = String(($('aa-advisor') && $('aa-advisor').value) || '').trim();
       const employeeId = String(($('aa-advisor-emp') && $('aa-advisor-emp').value) || '').trim();
       const emp = (autoAssign.employees || []).find((e) => e.id === employeeId);
-      if (!advisor || !emp) return;
+      if (!advisor || !emp) {
+        aaErr('aa-advisor-err', 'Type a sales advisor and choose an employee.');
+        return;
+      }
+      aaErr('aa-advisor-err', '');
       autoAssign.advisors = (autoAssign.advisors || []).filter((r) => r.advisor.toLowerCase() !== advisor.toLowerCase());
       autoAssign.advisors.push({ advisor, employeeId: emp.id, employeeName: emp.name });
       $('aa-advisor').value = '';
@@ -3067,11 +3371,18 @@
   }
   if ($('aa-ex-add')) {
     $('aa-ex-add').addEventListener('click', () => {
-      if (!autoAssign) return;
+      if (!autoAssign) {
+        aaErr('aa-ex-err', 'Still loading. Try again in a moment.');
+        return;
+      }
       const salesType = String(($('aa-ex-type') && $('aa-ex-type').value) || '').trim();
       const employeeId = String(($('aa-ex-emp') && $('aa-ex-emp').value) || '').trim();
       const emp = (autoAssign.employees || []).find((e) => e.id === employeeId);
-      if (!salesType || !emp) return;
+      if (!salesType || !emp) {
+        aaErr('aa-ex-err', 'Type a sales type and choose an employee to block.');
+        return;
+      }
+      aaErr('aa-ex-err', '');
       autoAssign.excludes = (autoAssign.excludes || []).filter((r) => !(
         r.salesType.toLowerCase() === salesType.toLowerCase() && r.employeeId === emp.id
       ));
@@ -3087,6 +3398,15 @@
   }
   if ($('aa-save')) $('aa-save').addEventListener('click', () => saveAutoAssign().catch((err) => alert(err.message)));
   $('detail-back').addEventListener('click', (e) => { if (e.target === $('detail-back')) closeDrawer(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const menus = [...document.querySelectorAll('.multi-filter-menu')].filter((m) => !m.hidden);
+    if (menus.length) {
+      menus.forEach((m) => { m.hidden = true; m.dataset.open = ''; });
+      return;
+    }
+    if ($('detail-back') && $('detail-back').classList.contains('open')) closeDrawer();
+  });
   function bindMonthInput(id) {
     const el = $(id);
     if (!el) return;
@@ -3368,7 +3688,8 @@
       bars($('by-status'), live.byStatus);
       bars($('by-employee'), live.byEmployee);
       bars($('by-carrier'), live.byCarrier);
-      $('live-meta').textContent = `${live.total} VINs · ${monthLabel(vinFilters.month) || vinFilters.month} only · synced ${new Date(live.at).toLocaleTimeString()}`;
+      const vinN = Number(live.total) || 0;
+      $('live-meta').textContent = `${vinN} VIN${vinN === 1 ? '' : 's'} · ${monthLabel(vinFilters.month) || vinFilters.month} sheet month · VSND charts use Proforma date · synced ${new Date().toLocaleTimeString()}`;
       paintVinFilter('vin-employee-filter', (meta.employees || []).map((e) => ({ value: e.name, label: e.name })), vinFilters.employee, (value, on) => setVinFilter('employee', value, on));
       paintVinFilter('vin-status-filter', (meta.statuses || []).map((s) => ({ value: s, label: s })), vinFilters.status, (value, on) => setVinFilter('status', value, on));
       DTXLive.renderTable($('live-table'), rows, {
