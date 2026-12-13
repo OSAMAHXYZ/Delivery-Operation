@@ -1854,7 +1854,7 @@
       }).join('')}</div>
       ${limitedSheet() ? '' : `<div class="sel-actions">
         <span class="lbl">Assign to:</span>
-        ${['admin', 'hanouf'].includes(state.user.role)
+        ${isManager()
           ? '<button type="button" class="btn sel-assign sel-auto" data-emp="auto" title="Pick each employee with the admin auto-assign rules">⚡ Auto (rules)</button>'
           : ''}
         ${meBtn}

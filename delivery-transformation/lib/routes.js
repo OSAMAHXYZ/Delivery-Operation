@@ -2471,7 +2471,8 @@ function createDeliveryTransformationRouter(opts = {}) {
         autoAssign: true,
         savedAt: now,
       };
-      summary.autoAssigned = autoAssignWaiting(req.dtUser.name, { onlyVins: uploadedVins, source: '(sales raw)' });
+      summary.autoAssigned = autoAssignWaiting(req.dtUser.name, { onlyVins: uploadedVins, source: '(sales raw)' })
+        + autoAssignUnassigned(req.dtUser.name, { onlyVins: uploadedVins, source: '(sales raw)' });
       store.pushAudit({
         vin: '',
         user: req.dtUser.name,
@@ -3301,7 +3302,7 @@ function createDeliveryTransformationRouter(opts = {}) {
     const target = String(body.employee || '').trim().toLowerCase();
     if (!vins.length) return res.status(400).json({ error: 'Select at least one VIN' });
     if (target === 'auto') {
-      if (!['admin', 'hanouf'].includes(req.dtUser.role)) return res.status(403).json({ error: 'Only Hanouf or Admin can auto assign' });
+      if (!isManager(req.dtUser)) return res.status(403).json({ error: 'Only a manager can auto assign' });
       const picker = makeRulePicker();
       const now = new Date().toISOString();
       const results = vins.map((vin) => {
@@ -3714,6 +3715,40 @@ function createDeliveryTransformationRouter(opts = {}) {
   }
 
   /**
+   * Give a Live Sheet VIN that has no employee to the saved rule.
+   * An employee who already has the VIN is left as they are. No other field is changed.
+   */
+  function autoAssignUnassigned(userName, { onlyVins = null, source = '(live sheet)' } = {}) {
+    const picker = makeRulePicker();
+    const now = new Date().toISOString();
+    let assigned = 0;
+    store.allVehicles().forEach((v) => {
+      if (!v || !v.vin) return;
+      if (onlyVins && !onlyVins.has(normVin(v.vin))) return;
+      if (!v.ops) v.ops = emptyOps();
+      if (String(v.ops.assignedEmployeeId || '').trim()) return;
+      const { pick, reason } = picker.pickFor(v.raw || {});
+      if (!pick || onVacation(pick.id)) return;
+      v.ops.assignedEmployeeId = pick.id;
+      v.ops.assignedEmployeeName = pick.name;
+      v.ops.assignedBy = userName;
+      v.ops.assignedAt = now;
+      v.ops.updatedBy = userName;
+      v.ops.updatedAt = now;
+      store.upsertVehicle(v.storeKey || v.vin, v);
+      assigned += 1;
+      store.pushAudit({
+        vin: v.vin,
+        user: userName,
+        action: 'auto_assign_schedule',
+        oldValue: source,
+        newValue: `${pick.name} · ${reason || 'rule'}`,
+      });
+    });
+    return assigned;
+  }
+
+  /**
    * Keep unique pending VINs that have Proforma Date (column P) and no Invoice Date (column V),
    * and that are not already on the system. Auto-split evenly by sales type.
    */
@@ -4066,7 +4101,8 @@ function createDeliveryTransformationRouter(opts = {}) {
       oldValue: '',
       newValue: `${employees.length} employees · ${salesTypes.length} sales types · ${advisors.length} advisors · ${excludes.length} blocked · leftover ${fallback ? fallback.name : 'none'}`,
     });
-    const autoAssigned = autoAssignWaiting(req.dtUser.name, { source: '(rules saved)' });
+    const autoAssigned = autoAssignWaiting(req.dtUser.name, { source: '(rules saved)' })
+      + autoAssignUnassigned(req.dtUser.name, { source: '(rules saved)' });
     store.save();
     const rules = readAutoAssign();
     return res.json({ ok: true, ...rules, autoAssigned });
