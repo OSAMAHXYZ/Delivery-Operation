@@ -115,10 +115,11 @@ function canEditCityCarrier(sessionUser) {
   return !!(rec && rec.canEditCityCarrier);
 }
 
-/** Only Saeed assigns الناقل. His choice stays on the Live Sheet. */
+/** Saeed and Hanouf assign الناقل. The choice is saved and shown on every Live Sheet. */
 function canAssignCarrier(sessionUser) {
   if (!sessionUser) return false;
-  return String(sessionUser.userId || sessionUser.id || '').trim().toLowerCase() === 'saeed';
+  const id = String(sessionUser.userId || sessionUser.id || '').trim().toLowerCase();
+  return id === 'saeed' || id === 'hanouf';
 }
 
 function publicUserFlags(sessionUser, extraIds) {
@@ -1176,7 +1177,7 @@ function createDeliveryTransformationRouter(opts = {}) {
   /** Saeed picked another company — update الناقل on the Live Sheet now. */
   router.post('/coordinator/carrier', auth, (req, res) => {
     if (!canAssignCarrier(req.dtUser)) {
-      return res.status(403).json({ error: 'Only Saeed can assign الناقل' });
+      return res.status(403).json({ error: 'Only Saeed and Hanouf can assign الناقل' });
     }
     const company = String((req.body && req.body.company) || '').trim();
     if (!company) return res.status(400).json({ error: 'اختر الشركة' });
@@ -3157,7 +3158,7 @@ function createDeliveryTransformationRouter(opts = {}) {
     let nextCarrier = null;
     if (Object.prototype.hasOwnProperty.call(body, 'carrier')) {
       if (!canAssignCarrier(req.dtUser)) {
-        return res.status(403).json({ error: 'Only Saeed can assign الناقل' });
+        return res.status(403).json({ error: 'Only Saeed and Hanouf can assign الناقل' });
       }
       nextCarrier = String(body.carrier || '').trim();
       if (nextCarrier && !allCarriers().includes(nextCarrier)) {

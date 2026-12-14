@@ -1073,7 +1073,8 @@
 
   function saeedSetsCarrier() {
     const user = getUser();
-    return !!(user && user.id === 'saeed');
+    const id = user && user.id;
+    return id === 'saeed' || id === 'hanouf';
   }
 
   function renderCompanyLockHint() {
@@ -1095,7 +1096,7 @@
     } else if (saeedSetsCarrier() && chosen && chosen !== assigned) {
       hint.textContent = `سيتم تغيير الناقل في Live Sheet: ${assigned} ← ${chosen}`;
     } else if (!saeedSetsCarrier()) {
-      hint.textContent = `الناقل على Live Sheet: ${assigned} — يغيّره سعيد فقط`;
+      hint.textContent = `الناقل على Live Sheet: ${assigned} — يغيّره سعيد أو هنوف`;
     } else {
       hint.textContent = `الناقل المعيّن على Live Sheet: ${assigned} — تم اختياره تلقائياً · يمكنك اختيار شركة أخرى`;
     }

@@ -109,9 +109,10 @@
     return !!(row && row.canEdit);
   }
 
-  /** Saeed only: assign الناقل. The first choice saves and stays on the Live Sheet. */
+  /** Saeed and Hanouf assign الناقل. Everyone else sees the saved company. */
   function canAssignCarrier() {
-    return !!(state.user && state.user.id === 'saeed');
+    const id = state.user && state.user.id;
+    return id === 'saeed' || id === 'hanouf';
   }
 
   function isRuba() {
@@ -891,6 +892,11 @@
     if (type === 'status') return `<span class="cell-status">${statusBadge(value)}</span>`;
     if (type === 'yn') return ynBadge(value);
     if (type === 'notes') return esc(String(value || '').slice(0, 40));
+    if (type === 'carrier') {
+      const name = String(value || '').trim();
+      if (!name || name === 'N/A') return '<span class="cell-empty">—</span>';
+      return `<span class="choice-lock is-carrier">${esc(name)}</span>`;
+    }
     return esc(na(value));
   }
 
@@ -1354,9 +1360,39 @@
     }
   }
 
+  let liveEvents = null;
+  let livePushTimer = null;
+
+  /** Any save on the sheet pushes here, so the schedule and الناقل show up for everyone at once. */
+  function startLiveEvents() {
+    if (liveEvents || typeof EventSource === 'undefined') return;
+    const token = getToken();
+    if (!token) return;
+    liveEvents = new EventSource(`${window.DTX.API}/live-events?token=${encodeURIComponent(token)}`);
+    liveEvents.addEventListener('change', () => {
+      if (document.hidden) return;
+      clearTimeout(livePushTimer);
+      livePushTimer = setTimeout(() => {
+        state.liveRev = '';
+        refreshViewSilent().catch(() => {});
+      }, 150);
+    });
+    liveEvents.addEventListener('error', () => {
+      if (liveEvents && liveEvents.readyState === EventSource.CLOSED) liveEvents = null;
+    });
+  }
+
+  function stopLiveEvents() {
+    if (liveEvents) {
+      liveEvents.close();
+      liveEvents = null;
+    }
+    clearTimeout(livePushTimer);
+  }
+
   function startLivePoll() {
     stopLivePoll();
-    const ms = (state.view === 'live' || state.view === 'appointment') ? 4000 : 8000;
+    const ms = (state.view === 'live' || state.view === 'my' || state.view === 'mine' || state.view === 'appointment') ? 2000 : 8000;
     state.liveTimer = setInterval(() => {
       if (document.hidden || state.liveInFlight) return;
       refreshViewSilent().catch(() => {});
@@ -2508,7 +2544,11 @@
     const table = $('#live-table');
     const active = document.activeElement;
     // Never wipe mid-edit: keep typing / pending drafts on screen
-    if (silent && table && ((active && active.classList && active.classList.contains('cell-edit') && table.contains(active)) || appointmentBeingEdited(table))) return;
+    if (silent && table && ((active && active.classList && active.classList.contains('cell-edit') && table.contains(active)) || appointmentBeingEdited(table))) {
+      clearTimeout(state.liveRetry);
+      state.liveRetry = setTimeout(() => refreshViewSilent().catch(() => {}), 700);
+      return;
+    }
 
     const rowKey = (r) => (r && (r.id || r.vin)) || '';
     const cell = (r, field, type) => (canEditSheetField(r, field)
@@ -3931,13 +3971,14 @@
     const hint = $('#live-edit-hint');
     if (hint) {
       hint.textContent = canAssignCarrier()
-        ? `${state.user.name} sets الناقل on any VIN. The first choice saves and stays on the Live Sheet. Double-click to change it. Everyone can set the transfer city.`
-        : `${state.user.name} can edit ${who} directly on this sheet.${lockNote}`;
+        ? `${state.user.name} sets الناقل on any VIN. It saves on the first choice and shows on every Live Sheet immediately. Double-click to change it.`
+        : `${state.user.name} can edit ${who} directly on this sheet.${lockNote} الناقل set by Saeed or Hanouf shows here immediately.`;
     }
     if (!state.liveFilters.month && state.meta && state.meta.currentMonth) {
       state.liveFilters.month = state.meta.currentMonth;
     }
     loadAppointmentBadge().catch(() => {});
+    startLiveEvents();
     setView(limitedSheet() ? 'coordinator-report' : 'dashboard');
     flushPendingOps().catch(() => {});
     refreshMonthClose().catch(() => {});
@@ -3949,6 +3990,7 @@
     } catch {
       /* keep going */
     }
+    stopLiveEvents();
     api('/auth/logout', { method: 'POST' }).catch(() => {});
     clearSession();
     location.reload();
