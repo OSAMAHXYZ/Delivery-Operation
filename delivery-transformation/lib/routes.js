@@ -3589,7 +3589,7 @@ function createDeliveryTransformationRouter(opts = {}) {
     };
     const advisorMap = new Map(rules.advisors.map((r) => [advisorKey(r.advisor), r.employeeId]));
     const advisorOnly = new Set(rules.advisorOnlyIds || []);
-    const available = employees.filter((u) => !onVacation(u.id) && poolIds.has(u.id) && !advisorOnly.has(u.id) && u.id !== 'hanouf');
+    const available = employees.filter((u) => !onVacation(u.id) && poolIds.has(u.id) && !advisorOnly.has(u.id));
     const month = currentMonthKey();
     const typeLabel = (t) => String(t || '').trim() || '(blank)';
     const byType = {};

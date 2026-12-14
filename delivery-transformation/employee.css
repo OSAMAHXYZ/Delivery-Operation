@@ -1571,14 +1571,14 @@ select.cell-edit { cursor: pointer; }
 }
 #my-sel-bar { margin: 0; }
 .sel-bar.has-sel {
-  position: sticky;
-  bottom: 8px;
+  position: static;
   z-index: 18;
-  margin: 0 12px 8px;
+  flex-shrink: 0;
+  margin: 8px 12px 0;
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.96);
+  background: #fff;
   box-shadow: var(--shadow);
   pointer-events: auto;
 }
@@ -2878,20 +2878,7 @@ body { font-size: 14px; }
 .how-works summary::before { content: "ⓘ "; color: var(--muted); }
 .how-works p { margin: 6px 0 0; line-height: 1.45; }
 .sel-bar:not(.has-sel) { display: none; }
-.sel-bar.has-sel {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
-  z-index: 22;
-}
 #panel-my .card { position: relative; }
-#panel-my .sel-bar.has-sel {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
-}
 .live-sheet-wrap.is-compact td,
 .live-sheet-wrap.is-compact th { padding-top: 2px; padding-bottom: 2px; }
 table.live-sheet tbody tr:nth-child(even):not([class*="row-status-"]) td {
@@ -3405,15 +3392,12 @@ table.live-sheet tbody td.is-sel {
   border-color: var(--red);
   color: var(--red);
 }
-.live-sheet-wrap { padding-bottom: 72px; }
+.live-sheet-wrap { padding-bottom: 12px; }
 #panel-live .sel-bar.has-sel,
 #panel-my .sel-bar.has-sel {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
-  z-index: 22;
-  pointer-events: auto;
+  position: static;
+  flex-shrink: 0;
+  margin: 8px 12px 0;
 }
 .app.nav-collapsed { --sidebar: 72px; }
 .app.nav-collapsed .brand span,
