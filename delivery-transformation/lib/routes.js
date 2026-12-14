@@ -110,18 +110,15 @@ function canInventory(sessionUser) {
   return !!(rec && rec.canInventory);
 }
 
-/** Only Hanouf and Rasha assign الناقل (carrier company) on the Live Sheet. */
-const CARRIER_ASSIGNERS = new Set(['hanouf', 'rasha']);
-
 function canEditCityCarrier(sessionUser) {
   const rec = userRecord(sessionUser);
   return !!(rec && rec.canEditCityCarrier);
 }
 
+/** Only Saeed assigns الناقل. His choice stays on the Live Sheet. */
 function canAssignCarrier(sessionUser) {
   if (!sessionUser) return false;
-  if (CARRIER_ASSIGNERS.has(String(sessionUser.userId || sessionUser.id || '').trim().toLowerCase())) return true;
-  return canEditCityCarrier(sessionUser);
+  return String(sessionUser.userId || sessionUser.id || '').trim().toLowerCase() === 'saeed';
 }
 
 function publicUserFlags(sessionUser, extraIds) {
@@ -371,7 +368,7 @@ function createDeliveryTransformationRouter(opts = {}) {
   }
 
   /**
-   * Coordinator chose a company other than the الناقل Hanouf / Rasha set on the VIN.
+   * Saeed chose a different الناقل. The previous company stays in the note.
    * carrierChangedFrom keeps the original assignment so the Live Sheet shows "from → to";
    * switching back to the original clears the mark. VINs with no الناقل yet are left alone.
    */
@@ -1059,7 +1056,9 @@ function createDeliveryTransformationRouter(opts = {}) {
       const v = store.getVehicle(item);
       if (!v) return;
       if (!v.ops) v.ops = emptyOps();
-      if (kind !== 'warehouse') applyCoordinatorCarrier(v, printCompany, req.dtUser.name, now);
+      if (kind !== 'warehouse' && canAssignCarrier(req.dtUser)) {
+        applyCoordinatorCarrier(v, printCompany, req.dtUser.name, now);
+      }
       if (!prev) {
         v.ops.coordinatorPrintedAt = printedAtSaudi;
         markDeliveryNote(store, v.vin);
@@ -1073,7 +1072,6 @@ function createDeliveryTransformationRouter(opts = {}) {
       } else {
         v.ops.coordinatorPrintCompany = printCompany;
         v.ops.coordinatorPrintCity = printCity || String((v.ops.transferCity || '')).trim();
-        if (printCompany) v.ops.carrier = printCompany;
         if (invoiceNumber || (prev && prev.invoiceNumber)) {
           v.ops.coordinatorPrintInvoice = invoiceNumber || prev.invoiceNumber;
         }
@@ -1175,10 +1173,10 @@ function createDeliveryTransformationRouter(opts = {}) {
     return res.json({ ok: true, vins: marked, edited: !!prev });
   });
 
-  /** Coordinator picked another company for VINs that Hanouf / Rasha already gave a الناقل — update the Live Sheet now. */
+  /** Saeed picked another company — update الناقل on the Live Sheet now. */
   router.post('/coordinator/carrier', auth, (req, res) => {
-    if (!canCoordinate(req.dtUser)) {
-      return res.status(403).json({ error: 'Forbidden' });
+    if (!canAssignCarrier(req.dtUser)) {
+      return res.status(403).json({ error: 'Only Saeed can assign الناقل' });
     }
     const company = String((req.body && req.body.company) || '').trim();
     if (!company) return res.status(400).json({ error: 'اختر الشركة' });
@@ -3141,8 +3139,10 @@ function createDeliveryTransformationRouter(opts = {}) {
     const v = store.getVehicle(key);
     if (!v) return res.status(404).json({ error: 'VIN not found' });
     const body = req.body || {};
+    const bodyKeys = Object.keys(body);
+    const onlyCity = bodyKeys.length > 0 && bodyKeys.every((key) => key === 'transferCity');
     const cityCarrierOnly = !canEditVehicle(v, req.dtUser) && canEditCityCarrier(req.dtUser);
-    if (!canEditVehicle(v, req.dtUser) && !cityCarrierOnly) {
+    if (!canEditVehicle(v, req.dtUser) && !cityCarrierOnly && !onlyCity) {
       return res.status(403).json({ error: 'You can only edit VINs assigned to you' });
     }
     if (cityCarrierOnly) {
@@ -3157,7 +3157,7 @@ function createDeliveryTransformationRouter(opts = {}) {
     let nextCarrier = null;
     if (Object.prototype.hasOwnProperty.call(body, 'carrier')) {
       if (!canAssignCarrier(req.dtUser)) {
-        return res.status(403).json({ error: 'Only Hanouf and Rasha can assign الناقل' });
+        return res.status(403).json({ error: 'Only Saeed can assign الناقل' });
       }
       nextCarrier = String(body.carrier || '').trim();
       if (nextCarrier && !allCarriers().includes(nextCarrier)) {

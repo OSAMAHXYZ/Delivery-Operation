@@ -1071,6 +1071,11 @@
     return '';
   }
 
+  function saeedSetsCarrier() {
+    const user = getUser();
+    return !!(user && user.id === 'saeed');
+  }
+
   function renderCompanyLockHint() {
     const hint = $('companyLockHint');
     if (!hint) return;
@@ -1087,8 +1092,10 @@
     hint.classList.toggle('is-changed', Boolean(original && original !== assigned));
     if (original && original !== assigned) {
       hint.textContent = `تم تغييره من ${original} الى ${assigned}`;
-    } else if (chosen && chosen !== assigned) {
+    } else if (saeedSetsCarrier() && chosen && chosen !== assigned) {
       hint.textContent = `سيتم تغيير الناقل في Live Sheet: ${assigned} ← ${chosen}`;
+    } else if (!saeedSetsCarrier()) {
+      hint.textContent = `الناقل على Live Sheet: ${assigned} — يغيّره سعيد فقط`;
     } else {
       hint.textContent = `الناقل المعيّن على Live Sheet: ${assigned} — تم اختياره تلقائياً · يمكنك اختيار شركة أخرى`;
     }
@@ -1116,7 +1123,7 @@
 
   /** Coordinator picked another company than the Live Sheet الناقل → change it on the Live Sheet now (keeps "from → to"). */
   async function captureCarrierChange() {
-    if (isWarehouse()) return;
+    if (isWarehouse() || !saeedSetsCarrier()) return;
     const company = String($('company_rep').value || '').trim();
     if (!company) {
       renderCompanyLockHint();

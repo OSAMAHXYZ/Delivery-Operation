@@ -104,18 +104,14 @@
   }
 
   function canEditSheetField(row, field) {
-    if (field === 'transferCity') return !!(row && (row.canEdit || canEditCityCarrier()));
-    if (field === 'carrier') return !!((row && row.canEdit && canAssignCarrier()) || canEditCityCarrier());
+    if (field === 'transferCity') return !!row;
+    if (field === 'carrier') return canAssignCarrier();
     return !!(row && row.canEdit);
   }
 
-  /** Hanouf + Rasha only: assign الناقل (carrier company). */
+  /** Saeed only: assign الناقل. The first choice saves and stays on the Live Sheet. */
   function canAssignCarrier() {
-    return !!(state.user && (
-      state.user.canAssignCarrier
-      || state.user.id === 'hanouf'
-      || state.user.id === 'rasha'
-    ));
+    return !!(state.user && state.user.id === 'saeed');
   }
 
   function isRuba() {
@@ -3498,8 +3494,8 @@
       { key: 'fees', label: 'Traffic Fees', html: (r) => (r.canEdit ? editableControl(r.vin, 'trafficFeesOps', 'yn', r.ops.trafficFeesOps) : readOnlyValue('yn', r.ops.trafficFeesOps)) },
       { key: 'ins', label: 'Insurance', html: (r) => (r.canEdit ? editableControl(r.vin, 'insuranceOps', 'yn', r.ops.insuranceOps) : readOnlyValue('yn', r.ops.insuranceOps)) },
       { key: 'reg', label: 'إصدار الاستمارة', html: (r) => (r.canEdit ? editableControl(r.vin, 'registrationIssueDate', 'date', r.ops.registrationIssueDate) : readOnlyValue('date', r.ops.registrationIssueDate)) },
-      { key: 'city', label: 'مدينة الترحيل', html: (r) => (r.canEdit ? editableControl(r.vin, 'transferCity', 'city', r.ops.transferCity) : readOnlyValue('city', r.ops.transferCity)) },
-      { key: 'carrier', label: 'الناقل', html: (r) => ((r.canEdit && canAssignCarrier()) ? editableControl(r.vin, 'carrier', 'carrier', r.ops.carrier) : readOnlyValue('carrier', r.ops.carrier)) + carrierChangeNote(r.ops) },
+      { key: 'city', label: 'مدينة الترحيل', html: (r) => editableControl(r.vin, 'transferCity', 'city', r.ops.transferCity) },
+      { key: 'carrier', label: 'الناقل', html: (r) => (canAssignCarrier() ? editableControl(r.vin, 'carrier', 'carrier', r.ops.carrier) : readOnlyValue('carrier', r.ops.carrier)) + carrierChangeNote(r.ops) },
       { key: 'notes', label: 'ملاحظات', html: (r) => (r.canEdit ? editableControl(r.vin, 'notes', 'notes', r.ops.notes) : readOnlyValue('notes', r.ops.notes)) },
       { key: 'updated', label: 'Updated', html: (r) => esc(formatLocal(r.ops.updatedAt) || '—') },
       { key: 'by', label: 'By', html: (r) => esc(na(r.ops.updatedBy)) },
@@ -3690,7 +3686,11 @@
         </div>
         <div class="card">
           <h2>Delivery information${readOnly ? ' (teammate — view only)' : ''}</h2>
-          <p class="hint">${readOnly ? 'Only the assigned employee can edit this VIN' : 'Employee updates · saves immediately'}</p>
+          <p class="hint">${readOnly
+            ? (canAssignCarrier()
+              ? 'You set الناقل and the transfer city. Other fields stay with the assigned employee.'
+              : 'You can set the transfer city. Other fields stay with the assigned employee.')
+            : 'Employee updates · saves immediately'}</p>
           <div id="save-line" class="save-toast" hidden>Saved ✓</div>
           ${dt('guestSentDate', 'تاريخ إرسال الضيف', v.ops.guestSentDate)}
           ${sel('guestCenter', 'Guest Exp', ['Yes', 'No'], v.ops.guestCenter, '—')}
@@ -3708,10 +3708,10 @@
           ${yn('trafficFeesOps', 'Traffic Fees', v.ops.trafficFeesOps)}
           ${yn('insuranceOps', 'Insurance', v.ops.insuranceOps)}
           ${dt('registrationIssueDate', 'تاريخ إصدار الاستمارة', v.ops.registrationIssueDate)}
-          ${(readOnly && !canEditCityCarrier()) ? ro('مدينة الترحيل', v.ops.transferCity) : `<div class="field"><label>مدينة الترحيل</label>
+          <div class="field"><label>مدينة الترحيل</label>
             <input class="city-find" data-ops="transferCity" value="${esc(v.ops.transferCity || '')}" placeholder="ابحث عن مدينة…" autocomplete="off" spellcheck="false" />
-          </div>`}
-          ${(canAssignCarrier() && (!readOnly || canEditCityCarrier()))
+          </div>
+          ${(canAssignCarrier())
             ? `<div class="field"><label>الناقل</label>${String(v.ops.carrier || '').trim()
               ? `${stickyControl(v.vin, 'carrier', v.ops.carrier)}<p class="hint">Assigned once. Double-click to reassign.</p>`
               : `<select class="cell-edit" data-ops="carrier" data-field="carrier" data-vin="${esc(v.vin)}">${choiceOptionsHtml('carrier', '', true)}</select>`}</div>`
@@ -3757,8 +3757,6 @@
     const closeBtn = $('#drawer-close', drawer);
     if (closeBtn) closeBtn.onclick = () => closeVinDrawer();
     back.onclick = (e) => { if (e.target === back) closeVinDrawer(); };
-    if (readOnly && !canEditCityCarrier()) return;
-
     async function savePatch(patch, el) {
       const field = Object.keys(patch)[0];
       const value = patch[field];
@@ -3929,15 +3927,11 @@
       piiBox.checked = state.showCustomer;
     }
     const who = canEditAnyVin() ? 'every VIN' : 'your VINs';
-    const lockNote = canEditCityCarrier() && !canEditAnyVin()
-      ? ' You can change the transfer city and the carrier company on any VIN.'
-      : (canAssignCarrier()
-        ? ' Status and الناقل save on the first choice. Double-click either one to change it.'
-        : ' Status saves on the first choice. Double-click it to change.');
+    const lockNote = ' Status saves on the first choice. Double-click it to change. Everyone can set the transfer city, and it stays on this sheet.';
     const hint = $('#live-edit-hint');
     if (hint) {
-      hint.textContent = canEditCityCarrier() && !canEditAnyVin()
-        ? `${state.user.name} can change the transfer city and the carrier company on any VIN.`
+      hint.textContent = canAssignCarrier()
+        ? `${state.user.name} sets الناقل on any VIN. The first choice saves and stays on the Live Sheet. Double-click to change it. Everyone can set the transfer city.`
         : `${state.user.name} can edit ${who} directly on this sheet.${lockNote}`;
     }
     if (!state.liveFilters.month && state.meta && state.meta.currentMonth) {
