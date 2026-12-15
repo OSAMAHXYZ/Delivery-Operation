@@ -1253,8 +1253,10 @@
         el.addEventListener('change', () => {
           const value = String(el.value || '').trim();
           if (!value) return;
-          queueCellEdit(el, { immediate: true });
-          lockChoiceEl(el, el.dataset.field, value);
+          const field = el.dataset.field;
+          commitPending(el.dataset.vin, field, value, el).then(() => {
+            if (el.isConnected) lockChoiceEl(el, field, value);
+          }).catch(() => {});
         });
         return;
       }
@@ -1362,27 +1364,90 @@
 
   let liveEvents = null;
   let livePushTimer = null;
+  let liveEventsOn = false;
 
-  /** Any save on the sheet pushes here, so the schedule and الناقل show up for everyone at once. */
+  function paintPushedOps(note) {
+    const ops = note && note.ops;
+    if (!ops) return;
+    [note.id, note.vin].filter(Boolean).forEach((key) => {
+      const row = state.rowIndex[key];
+      if (row && row.ops) Object.assign(row.ops, ops);
+    });
+    const keys = [note.id, note.vin].filter(Boolean);
+    const sel = keys.map((key) => `#live-table tbody tr[data-vin="${CSS.escape(key)}"], #my-table tbody tr[data-vin="${CSS.escape(key)}"]`).join(', ');
+    if (!sel) return;
+    document.querySelectorAll(sel).forEach((tr) => {
+      const row = state.rowIndex[tr.dataset.vin] || state.rowIndex[note.id] || state.rowIndex[note.vin];
+      if (!row) return;
+      const vin = tr.dataset.vin;
+      const paint = (col, html) => {
+        const td = tr.querySelector(`td.col-${col}`);
+        if (!td || td.contains(document.activeElement)) return;
+        td.innerHTML = html;
+        bindEditableCells(td);
+      };
+      if ('carrier' in ops || 'carrierChangedFrom' in ops) {
+        paint('carrier', (canEditSheetField(row, 'carrier')
+          ? editableControl(vin, 'carrier', 'carrier', row.ops.carrier)
+          : readOnlyValue('carrier', row.ops.carrier)) + carrierChangeNote(row.ops));
+      }
+      if ('transferCity' in ops) {
+        paint('city', canEditSheetField(row, 'transferCity')
+          ? editableControl(vin, 'transferCity', 'city', row.ops.transferCity)
+          : readOnlyValue('city', row.ops.transferCity));
+      }
+      if ('opsStatus' in ops) {
+        paint('status', canEditSheetField(row, 'opsStatus')
+          ? editableControl(vin, 'opsStatus', 'status', row.ops.opsStatus)
+          : readOnlyValue('status', row.ops.opsStatus));
+        tr.className = tr.className.split(' ').filter((c) => !c.startsWith('row-status-')).join(' ');
+        const cls = statusRowClass(row.ops.opsStatus);
+        if (cls) tr.classList.add(cls);
+      }
+      if ('notes' in ops || 'noteChangedFrom' in ops) {
+        paint('notes', (canEditSheetField(row, 'notes')
+          ? editableControl(vin, 'notes', 'notes', row.ops.notes)
+          : readOnlyValue('notes', row.ops.notes)) + noteChangeNote(row.ops));
+      }
+      if ('assignedEmployeeName' in ops) {
+        const td = tr.querySelector('td.col-employee');
+        if (td && !td.contains(document.activeElement)) td.innerHTML = `<b>${esc(na(row.ops.assignedEmployeeName))}</b>`;
+      }
+      const updated = tr.querySelector('td.col-updated');
+      if (updated && row.ops.updatedAt) updated.textContent = formatLocal(row.ops.updatedAt) || '—';
+      const by = tr.querySelector('td.col-by');
+      if (by && row.ops.updatedBy) by.textContent = row.ops.updatedBy;
+      tr.dataset.opsSig = '';
+    });
+  }
+
+  /** Any save on the sheet pushes here, so الناقل and the schedule show up for everyone at once. */
   function startLiveEvents() {
-    if (liveEvents || typeof EventSource === 'undefined') return;
+    if (!liveEventsOn || liveEvents || typeof EventSource === 'undefined') return;
     const token = getToken();
     if (!token) return;
     liveEvents = new EventSource(`${window.DTX.API}/live-events?token=${encodeURIComponent(token)}`);
-    liveEvents.addEventListener('change', () => {
+    liveEvents.addEventListener('change', (ev) => {
+      let detail = {};
+      try { detail = JSON.parse(ev.data || '{}'); } catch (_) { detail = {}; }
+      (detail.notes || []).forEach(paintPushedOps);
       if (document.hidden) return;
       clearTimeout(livePushTimer);
       livePushTimer = setTimeout(() => {
         state.liveRev = '';
         refreshViewSilent().catch(() => {});
-      }, 150);
+      }, 500);
     });
     liveEvents.addEventListener('error', () => {
-      if (liveEvents && liveEvents.readyState === EventSource.CLOSED) liveEvents = null;
+      if (!liveEvents || liveEvents.readyState !== EventSource.CLOSED) return;
+      liveEvents.close();
+      liveEvents = null;
+      if (liveEventsOn) setTimeout(() => startLiveEvents(), 2000);
     });
   }
 
   function stopLiveEvents() {
+    liveEventsOn = false;
     if (liveEvents) {
       liveEvents.close();
       liveEvents = null;
@@ -1392,7 +1457,7 @@
 
   function startLivePoll() {
     stopLivePoll();
-    const ms = (state.view === 'live' || state.view === 'my' || state.view === 'mine' || state.view === 'appointment') ? 2000 : 8000;
+    const ms = (state.view === 'live' || state.view === 'my' || state.view === 'mine' || state.view === 'appointment') ? 3000 : 8000;
     state.liveTimer = setInterval(() => {
       if (document.hidden || state.liveInFlight) return;
       refreshViewSilent().catch(() => {});
@@ -2453,13 +2518,90 @@
 
   // ——— Live Sheet ———
   function liveFingerprint(rows) {
-    return JSON.stringify((rows || []).map((r) => [r.vin, r.canEdit, r.raw, r.ops]));
+    let out = '';
+    (rows || []).forEach((r) => {
+      const o = (r && r.ops) || {};
+      const raw = (r && r.raw) || {};
+      out += `${r.vin}|${o.carrier || ''}|${o.transferCity || ''}|${o.opsStatus || ''}|${o.assignedEmployeeName || ''}|${o.notes || ''}|${o.updatedAt || ''}|${raw.gtLocation || ''}|${raw.vehicleLocation || ''}\n`;
+    });
+    return out;
+  }
+
+  function rowOpsSignature(r) {
+    const o = (r && r.ops) || {};
+    return [o.carrier, o.carrierChangedFrom, o.transferCity, o.opsStatus, o.notes, o.noteChangedFrom, o.assignedEmployeeName, o.guestCenter, o.updatedAt].join('\u001f');
+  }
+
+  /** Update only the cells that changed, and leave the cell someone is typing in alone. */
+  function patchLiveRows(table, rows) {
+    const body = table && table.querySelector('tbody');
+    if (!body) return false;
+    const trs = [...body.querySelectorAll('tr[data-vin]')];
+    if (!rows || trs.length !== rows.length || !trs.length) return false;
+    const keyOf = (r) => (r && (r.id || r.vin)) || '';
+    for (let i = 0; i < rows.length; i += 1) {
+      if (trs[i].dataset.vin !== keyOf(rows[i])) return false;
+    }
+    const active = document.activeElement;
+    rows.forEach((r, i) => {
+      const tr = trs[i];
+      const sig = rowOpsSignature(r);
+      if (tr.dataset.opsSig === sig) return;
+      tr.dataset.opsSig = sig;
+      const key = keyOf(r);
+      tr.querySelectorAll('td[class*="col-"]').forEach((td) => {
+        if (active && td.contains(active)) return;
+        const col = [...td.classList].find((c) => c.startsWith('col-'));
+        if (!col) return;
+        const name = col.slice(4);
+        let html = '';
+        if (name === 'carrier') {
+          html = (canEditSheetField(r, 'carrier')
+            ? editableControl(key, 'carrier', 'carrier', r.ops.carrier)
+            : readOnlyValue('carrier', r.ops.carrier)) + carrierChangeNote(r.ops);
+        } else if (name === 'city') {
+          html = canEditSheetField(r, 'transferCity')
+            ? editableControl(key, 'transferCity', 'city', r.ops.transferCity)
+            : readOnlyValue('city', r.ops.transferCity);
+        } else if (name === 'status') {
+          html = canEditSheetField(r, 'opsStatus')
+            ? editableControl(key, 'opsStatus', 'status', r.ops.opsStatus)
+            : readOnlyValue('status', r.ops.opsStatus);
+        } else if (name === 'notes') {
+          html = (canEditSheetField(r, 'notes')
+            ? editableControl(key, 'notes', 'notes', r.ops.notes)
+            : readOnlyValue('notes', r.ops.notes)) + noteChangeNote(r.ops);
+        } else if (name === 'employee') {
+          html = `<b>${esc(na(r.ops.assignedEmployeeName))}</b>`;
+        } else if (name === 'updated') {
+          html = esc(formatLocal(r.ops.updatedAt) || '—');
+        } else if (name === 'by') {
+          html = esc(na(r.ops.updatedBy));
+        } else if (name === 'guest') {
+          html = canEditSheetField(r, 'guestCenter')
+            ? editableControl(key, 'guestCenter', 'yn', r.ops.guestCenter)
+            : readOnlyValue('yn', r.ops.guestCenter);
+        } else {
+          return;
+        }
+        if (td.innerHTML !== html) {
+          td.innerHTML = html;
+          bindEditableCells(td);
+        }
+      });
+      const selected = state.selected.has(key) ? ' selected' : '';
+      tr.className = `${statusRowClass(r.ops.opsStatus)}${isGuestYes(r) ? ' row-guest-exp' : ''}${selected}`;
+    });
+    return true;
   }
 
   async function loadLiveSheet({ silent = false } = {}) {
     grid = sheetGrids.live;
     if (!silent) paintLiveSkeleton();
-    if (silent && state.liveInFlight) return;
+    if (silent && state.liveInFlight) {
+      state.liveQueued = true;
+      return;
+    }
     state.liveInFlight = true;
     const f = state.liveFilters;
     const filterKey = JSON.stringify(f);
@@ -2469,9 +2611,18 @@
       data = await fetchLive(f, rev);
     } catch (err) {
       state.liveInFlight = false;
+      if (state.liveQueued) {
+        state.liveQueued = false;
+        refreshViewSilent().catch(() => {});
+      }
       throw err;
     }
     state.liveInFlight = false;
+    const follow = () => {
+      if (!state.liveQueued) return;
+      state.liveQueued = false;
+      setTimeout(() => refreshViewSilent().catch(() => {}), 50);
+    };
     if (data && data.unchanged) {
       const meta = $('#live-meta-text');
       if (meta) {
@@ -2479,6 +2630,7 @@
         const count = (meta.textContent.match(/^(\d+)/) || [])[1] || '';
         meta.textContent = `${count ? `${count} VINs` : 'Live'}${monthNote} · live · last sync ${new Date().toLocaleTimeString()}${grid.cfNote || ''}`;
       }
+      follow();
       return;
     }
     state.liveRev = data.rev || '';
@@ -2540,16 +2692,11 @@
     }
 
     renderSelBars();
-    if (!changed && silent) return;
-    const table = $('#live-table');
-    const active = document.activeElement;
-    // Never wipe mid-edit: keep typing / pending drafts on screen
-    if (silent && table && ((active && active.classList && active.classList.contains('cell-edit') && table.contains(active)) || appointmentBeingEdited(table))) {
-      clearTimeout(state.liveRetry);
-      state.liveRetry = setTimeout(() => refreshViewSilent().catch(() => {}), 700);
+    if (!changed && silent) {
+      follow();
       return;
     }
-
+    const table = $('#live-table');
     const rowKey = (r) => (r && (r.id || r.vin)) || '';
     const cell = (r, field, type) => (canEditSheetField(r, field)
       ? editableControl(rowKey(r), field, type, r.ops[field])
@@ -2593,8 +2740,12 @@
     ];
 
     const shown = state.liveOnlySelected ? rows.filter((r) => state.selected.has(rowKey(r))) : rows;
+    if (silent && table && patchLiveRows(table, shown)) {
+      follow();
+      return;
+    }
     if (silent && excelMenuOpen()) {
-      state.liveInFlight = false;
+      follow();
       return;
     }
     const visCols = visibleCols(cols);
@@ -2612,6 +2763,10 @@
       <tbody>${shown.map((r, i) => `<tr class="${statusRowClass(r.ops.opsStatus)}${isGuestYes(r) ? ' row-guest-exp' : ''}${state.selected.has(rowKey(r)) ? ' selected' : ''}" data-vin="${esc(rowKey(r))}">${visCols.map((c) =>
         `<td class="col-${c.key}">${c.html(r, i)}</td>`).join('')}</tr>`).join('')
         || emptySheetRow(visCols.length, emptyMsg, 'live')}</tbody>`;
+    shown.forEach((r, i) => {
+      const tr = table.querySelectorAll('tbody tr[data-vin]')[i];
+      if (tr) tr.dataset.opsSig = rowOpsSignature(r);
+    });
     bindColDrag(table);
     $$('.vin-link', table).forEach((b) => b.addEventListener('dblclick', () => openVin(b.dataset.vin)));
     bindEditableCells(table);
@@ -2621,6 +2776,7 @@
     applyDensity();
     const clearBtn = table.querySelector('[data-clear-sheet="live"]');
     if (clearBtn) clearBtn.addEventListener('click', clearLiveSearchFilters);
+    follow();
   }
 
   // ——— Live Sheet · column filters (every user) ———
@@ -3491,6 +3647,8 @@
       (active.classList && (active.classList.contains('cell-edit') || active.classList.contains('live-cf')))
       || appointmentBeingEdited(table)
     )) {
+      clearTimeout(state.liveRetry);
+      state.liveRetry = setTimeout(() => refreshViewSilent().catch(() => {}), 700);
       return;
     }
     const sourceRows = own ? (data.rows || []).filter(isMine) : (data.rows || []);
@@ -3978,6 +4136,7 @@
       state.liveFilters.month = state.meta.currentMonth;
     }
     loadAppointmentBadge().catch(() => {});
+    liveEventsOn = true;
     startLiveEvents();
     setView(limitedSheet() ? 'coordinator-report' : 'dashboard');
     flushPendingOps().catch(() => {});

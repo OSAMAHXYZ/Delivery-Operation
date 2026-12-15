@@ -32,6 +32,7 @@ function createStore(filePath) {
   const changeListeners = new Set();
   let backupTimer = null;
   let autoBackupTimer = null;
+  let liveNotes = [];
   /** norm VIN → store keys. Lookups stay fast when the sheet is large. */
   let vinIndex = new Map();
 
@@ -124,9 +125,16 @@ function createStore(filePath) {
       }
     }, AUTO_BACKUP_MS);
     if (autoBackupTimer.unref) autoBackupTimer.unref();
+    const notes = liveNotes;
+    liveNotes = [];
     changeListeners.forEach((fn) => {
-      try { fn(data.meta.updatedAt); } catch (_) { /* listener errors never break a save */ }
+      try { fn(data.meta.updatedAt, notes); } catch (_) { /* listener errors never break a save */ }
     });
+  }
+
+  /** Fields just saved. The next save tells every open Live Sheet. */
+  function setLiveNote(note) {
+    if (note && typeof note === 'object') liveNotes.push(note);
   }
 
   /** Called after every successful save (employee edit, import, coordinator print…). Returns an unsubscribe fn. */
@@ -534,6 +542,7 @@ function createStore(filePath) {
     load,
     save,
     onChange,
+    setLiveNote,
     get data() { return data; },
     getUserByLogin,
     createSession,

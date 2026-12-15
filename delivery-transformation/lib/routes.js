@@ -424,15 +424,18 @@ function createDeliveryTransformationRouter(opts = {}) {
   /** Live push: any save (employee.html edit, import, coordinator print) → "change" event to open pages. */
   const liveClients = new Set();
   let liveTimer = null;
-  store.onChange((at) => {
+  const pendingNotes = [];
+  store.onChange((at, notes) => {
+    if (Array.isArray(notes) && notes.length) pendingNotes.push(...notes);
     if (!liveClients.size || liveTimer) return;
     liveTimer = setTimeout(() => {
       liveTimer = null;
-      const msg = `event: change\ndata: ${JSON.stringify({ at: at || new Date().toISOString() })}\n\n`;
+      const batch = pendingNotes.splice(0, pendingNotes.length);
+      const msg = `event: change\ndata: ${JSON.stringify({ at: at || new Date().toISOString(), notes: batch })}\n\n`;
       liveClients.forEach((res) => {
         try { res.write(msg); } catch (_) { liveClients.delete(res); }
       });
-    }, 150);
+    }, 40);
   });
 
   router.get('/live-events', auth, (req, res) => {
@@ -443,6 +446,7 @@ function createDeliveryTransformationRouter(opts = {}) {
       'X-Accel-Buffering': 'no',
     });
     res.flushHeaders();
+    res.write(`:${' '.repeat(2048)}\n\n`);
     res.write('retry: 3000\n\n');
     liveClients.add(res);
     const ping = setInterval(() => {
@@ -1192,7 +1196,25 @@ function createDeliveryTransformationRouter(opts = {}) {
         changed.push({ vin: v.vin, from, to: company, original: v.ops.carrierChangedFrom || '' });
       }
     });
-    if (changed.length) store.save();
+    if (changed.length) {
+      changed.forEach((c) => {
+        const v = store.getVehicle(c.vin);
+        if (!v || !v.ops) return;
+        store.setLiveNote({
+          vin: v.vin,
+          id: v.storeKey || v.vin,
+          ops: {
+            carrier: v.ops.carrier || '',
+            carrierChangedFrom: v.ops.carrierChangedFrom || '',
+            carrierChangedBy: v.ops.carrierChangedBy || '',
+            carrierChangedAt: v.ops.carrierChangedAt || '',
+            updatedAt: v.ops.updatedAt || '',
+            updatedBy: v.ops.updatedBy || '',
+          },
+        });
+      });
+      store.save();
+    }
     return res.json({ ok: true, changed });
   });
 
@@ -3279,6 +3301,26 @@ function createDeliveryTransformationRouter(opts = {}) {
     v.ops.updatedBy = req.dtUser.name;
     v.ops.updatedAt = new Date().toISOString();
     store.upsertVehicle(key, v);
+    store.setLiveNote({
+      vin: v.vin,
+      id: v.storeKey || key,
+      ops: {
+        carrier: v.ops.carrier || '',
+        carrierChangedFrom: v.ops.carrierChangedFrom || '',
+        carrierChangedBy: v.ops.carrierChangedBy || '',
+        carrierChangedAt: v.ops.carrierChangedAt || '',
+        opsStatus: v.ops.opsStatus || '',
+        transferCity: v.ops.transferCity || '',
+        notes: v.ops.notes || '',
+        noteChangedFrom: v.ops.noteChangedFrom || '',
+        noteChangedBy: v.ops.noteChangedBy || '',
+        noteChangedAt: v.ops.noteChangedAt || '',
+        assignedEmployeeName: v.ops.assignedEmployeeName || '',
+        guestCenter: v.ops.guestCenter || '',
+        updatedAt: v.ops.updatedAt || '',
+        updatedBy: v.ops.updatedBy || '',
+      },
+    });
     changes.forEach((c) => {
       store.pushAudit({
         vin: key,
