@@ -1379,45 +1379,7 @@
     document.querySelectorAll(sel).forEach((tr) => {
       const row = state.rowIndex[tr.dataset.vin] || state.rowIndex[note.id] || state.rowIndex[note.vin];
       if (!row) return;
-      const vin = tr.dataset.vin;
-      const paint = (col, html) => {
-        const td = tr.querySelector(`td.col-${col}`);
-        if (!td || td.contains(document.activeElement)) return;
-        td.innerHTML = html;
-        bindEditableCells(td);
-      };
-      if ('carrier' in ops || 'carrierChangedFrom' in ops) {
-        paint('carrier', (canEditSheetField(row, 'carrier')
-          ? editableControl(vin, 'carrier', 'carrier', row.ops.carrier)
-          : readOnlyValue('carrier', row.ops.carrier)) + carrierChangeNote(row.ops));
-      }
-      if ('transferCity' in ops) {
-        paint('city', canEditSheetField(row, 'transferCity')
-          ? editableControl(vin, 'transferCity', 'city', row.ops.transferCity)
-          : readOnlyValue('city', row.ops.transferCity));
-      }
-      if ('opsStatus' in ops) {
-        paint('status', canEditSheetField(row, 'opsStatus')
-          ? editableControl(vin, 'opsStatus', 'status', row.ops.opsStatus)
-          : readOnlyValue('status', row.ops.opsStatus));
-        tr.className = tr.className.split(' ').filter((c) => !c.startsWith('row-status-')).join(' ');
-        const cls = statusRowClass(row.ops.opsStatus);
-        if (cls) tr.classList.add(cls);
-      }
-      if ('notes' in ops || 'noteChangedFrom' in ops) {
-        paint('notes', (canEditSheetField(row, 'notes')
-          ? editableControl(vin, 'notes', 'notes', row.ops.notes)
-          : readOnlyValue('notes', row.ops.notes)) + noteChangeNote(row.ops));
-      }
-      if ('assignedEmployeeName' in ops) {
-        const td = tr.querySelector('td.col-employee');
-        if (td && !td.contains(document.activeElement)) td.innerHTML = `<b>${esc(na(row.ops.assignedEmployeeName))}</b>`;
-      }
-      const updated = tr.querySelector('td.col-updated');
-      if (updated && row.ops.updatedAt) updated.textContent = formatLocal(row.ops.updatedAt) || '—';
-      const by = tr.querySelector('td.col-by');
-      if (by && row.ops.updatedBy) by.textContent = row.ops.updatedBy;
-      tr.dataset.opsSig = '';
+      matchLiveRow(tr, row);
     });
   }
 
@@ -2519,20 +2481,69 @@
   // ——— Live Sheet ———
   function liveFingerprint(rows) {
     let out = '';
-    (rows || []).forEach((r) => {
-      const o = (r && r.ops) || {};
-      const raw = (r && r.raw) || {};
-      out += `${r.vin}|${o.carrier || ''}|${o.transferCity || ''}|${o.opsStatus || ''}|${o.assignedEmployeeName || ''}|${o.notes || ''}|${o.updatedAt || ''}|${raw.gtLocation || ''}|${raw.vehicleLocation || ''}\n`;
-    });
+    (rows || []).forEach((r) => { out += `${rowOpsSignature(r)}\n`; });
     return out;
   }
 
   function rowOpsSignature(r) {
     const o = (r && r.ops) || {};
-    return [o.carrier, o.carrierChangedFrom, o.transferCity, o.opsStatus, o.notes, o.noteChangedFrom, o.assignedEmployeeName, o.guestCenter, o.updatedAt].join('\u001f');
+    const raw = (r && r.raw) || {};
+    return [
+      r && r.vin, o.carrier, o.carrierChangedFrom, o.transferCity, o.opsStatus, o.notes, o.noteChangedFrom,
+      o.assignedEmployeeName, o.guestCenter, o.guestSentDate, o.signatureReceivedDate, o.accountsSentDate,
+      o.accountsApprovalDate, o.vin1502, o.trafficFile, o.trafficFeesOps, o.insuranceOps, o.registrationIssueDate,
+      o.guestCollectAt, o.updatedAt, o.updatedBy, o.printPageId, o.changedPageId, raw.gtLocation, raw.vehicleLocation,
+    ].join('\u001f');
   }
 
-  /** Update only the cells that changed, and leave the cell someone is typing in alone. */
+  function opsCellHtml(r, key, name) {
+    const edit = (field, type) => (canEditSheetField(r, field)
+      ? editableControl(key, field, type, r.ops[field])
+      : readOnlyValue(type, r.ops[field]));
+    if (name === 'carrier') return edit('carrier', 'carrier') + carrierChangeNote(r.ops);
+    if (name === 'city') return edit('transferCity', 'city');
+    if (name === 'status') return edit('opsStatus', 'status');
+    if (name === 'notes') return edit('notes', 'notes') + noteChangeNote(r.ops);
+    if (name === 'employee') return `<b>${esc(na(r.ops.assignedEmployeeName))}</b>`;
+    if (name === 'updated') return esc(formatLocal(r.ops.updatedAt) || '—');
+    if (name === 'by') return esc(na(r.ops.updatedBy));
+    if (name === 'guest') return edit('guestCenter', 'yn');
+    if (name === 'guestsent') return edit('guestSentDate', 'date');
+    if (name === 'sig') return edit('signatureReceivedDate', 'date');
+    if (name === 'accsent') return edit('accountsSentDate', 'date');
+    if (name === 'accok') return edit('accountsApprovalDate', 'date');
+    if (name === 'vin1502') return edit('vin1502', 'yn');
+    if (name === 'traffic') return edit('trafficFile', 'yn');
+    if (name === 'fees') return edit('trafficFeesOps', 'yn');
+    if (name === 'ins') return edit('insuranceOps', 'yn');
+    if (name === 'reg') return edit('registrationIssueDate', 'date');
+    if (name === 'appt') return appointmentCellHtml(r);
+    if (name === 'page') return printPageLinks(r.ops);
+    if (name === 'gt') return esc(na(r.raw && r.raw.gtLocation));
+    if (name === 'veh') return esc(na(r.raw && r.raw.vehicleLocation));
+    return null;
+  }
+
+  /** Rewrite a row so every visible cell matches the saved VIN. Skip the cell being typed. */
+  function matchLiveRow(tr, r) {
+    const key = tr.dataset.vin || (r && (r.id || r.vin)) || '';
+    const active = document.activeElement;
+    tr.querySelectorAll('td[class*="col-"]').forEach((td) => {
+      if (active && td.contains(active)) return;
+      const col = [...td.classList].find((c) => c.startsWith('col-'));
+      if (!col) return;
+      const html = opsCellHtml(r, key, col.slice(4));
+      if (html == null || td.innerHTML === html) return;
+      td.innerHTML = html;
+      bindEditableCells(td);
+      bindScheduleAppointments(td);
+    });
+    const selected = state.selected.has(key) ? ' selected' : '';
+    tr.className = `${statusRowClass(r.ops.opsStatus)}${isGuestYes(r) ? ' row-guest-exp' : ''}${selected}`;
+    tr.dataset.opsSig = rowOpsSignature(r);
+  }
+
+  /** Same VIN order: match each row to the server. A different order needs a full draw. */
   function patchLiveRows(table, rows) {
     const body = table && table.querySelector('tbody');
     if (!body) return false;
@@ -2542,55 +2553,10 @@
     for (let i = 0; i < rows.length; i += 1) {
       if (trs[i].dataset.vin !== keyOf(rows[i])) return false;
     }
-    const active = document.activeElement;
     rows.forEach((r, i) => {
       const tr = trs[i];
-      const sig = rowOpsSignature(r);
-      if (tr.dataset.opsSig === sig) return;
-      tr.dataset.opsSig = sig;
-      const key = keyOf(r);
-      tr.querySelectorAll('td[class*="col-"]').forEach((td) => {
-        if (active && td.contains(active)) return;
-        const col = [...td.classList].find((c) => c.startsWith('col-'));
-        if (!col) return;
-        const name = col.slice(4);
-        let html = '';
-        if (name === 'carrier') {
-          html = (canEditSheetField(r, 'carrier')
-            ? editableControl(key, 'carrier', 'carrier', r.ops.carrier)
-            : readOnlyValue('carrier', r.ops.carrier)) + carrierChangeNote(r.ops);
-        } else if (name === 'city') {
-          html = canEditSheetField(r, 'transferCity')
-            ? editableControl(key, 'transferCity', 'city', r.ops.transferCity)
-            : readOnlyValue('city', r.ops.transferCity);
-        } else if (name === 'status') {
-          html = canEditSheetField(r, 'opsStatus')
-            ? editableControl(key, 'opsStatus', 'status', r.ops.opsStatus)
-            : readOnlyValue('status', r.ops.opsStatus);
-        } else if (name === 'notes') {
-          html = (canEditSheetField(r, 'notes')
-            ? editableControl(key, 'notes', 'notes', r.ops.notes)
-            : readOnlyValue('notes', r.ops.notes)) + noteChangeNote(r.ops);
-        } else if (name === 'employee') {
-          html = `<b>${esc(na(r.ops.assignedEmployeeName))}</b>`;
-        } else if (name === 'updated') {
-          html = esc(formatLocal(r.ops.updatedAt) || '—');
-        } else if (name === 'by') {
-          html = esc(na(r.ops.updatedBy));
-        } else if (name === 'guest') {
-          html = canEditSheetField(r, 'guestCenter')
-            ? editableControl(key, 'guestCenter', 'yn', r.ops.guestCenter)
-            : readOnlyValue('yn', r.ops.guestCenter);
-        } else {
-          return;
-        }
-        if (td.innerHTML !== html) {
-          td.innerHTML = html;
-          bindEditableCells(td);
-        }
-      });
-      const selected = state.selected.has(key) ? ' selected' : '';
-      tr.className = `${statusRowClass(r.ops.opsStatus)}${isGuestYes(r) ? ' row-guest-exp' : ''}${selected}`;
+      if (tr.dataset.opsSig === rowOpsSignature(r)) return;
+      matchLiveRow(tr, r);
     });
     return true;
   }

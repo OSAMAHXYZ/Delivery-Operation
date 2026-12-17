@@ -1071,12 +1071,6 @@
     return '';
   }
 
-  function saeedSetsCarrier() {
-    const user = getUser();
-    const id = user && user.id;
-    return id === 'saeed' || id === 'hanouf';
-  }
-
   function renderCompanyLockHint() {
     const hint = $('companyLockHint');
     if (!hint) return;
@@ -1093,12 +1087,10 @@
     hint.classList.toggle('is-changed', Boolean(original && original !== assigned));
     if (original && original !== assigned) {
       hint.textContent = `تم تغييره من ${original} الى ${assigned}`;
-    } else if (saeedSetsCarrier() && chosen && chosen !== assigned) {
-      hint.textContent = `سيتم تغيير الناقل في Live Sheet: ${assigned} ← ${chosen}`;
-    } else if (!saeedSetsCarrier()) {
-      hint.textContent = `الناقل على Live Sheet: ${assigned} — يغيّره سعيد أو هنوف`;
+    } else if (chosen && chosen !== assigned) {
+      hint.textContent = `سيتم تغيير الناقل في Live Sheet: ${assigned || '—'} ← ${chosen}`;
     } else {
-      hint.textContent = `الناقل المعيّن على Live Sheet: ${assigned} — تم اختياره تلقائياً · يمكنك اختيار شركة أخرى`;
+      hint.textContent = `الناقل على Live Sheet يتحدّث مباشرة عند اختيار الشركة أو التسليم في المستودع`;
     }
   }
 
@@ -1124,16 +1116,12 @@
 
   /** Coordinator picked another company than the Live Sheet الناقل → change it on the Live Sheet now (keeps "from → to"). */
   async function captureCarrierChange() {
-    if (isWarehouse() || !saeedSetsCarrier()) return;
-    const company = String($('company_rep').value || '').trim();
+    const company = isWarehouse() ? 'المستودع' : String($('company_rep').value || '').trim();
     if (!company) {
       renderCompanyLockHint();
       return;
     }
-    const vins = getSelectedVins().filter((vin) => {
-      const c = carrierOfVin(vin);
-      return c && c !== company;
-    });
+    const vins = getSelectedVins().filter((vin) => carrierOfVin(vin) !== company);
     if (!vins.length) {
       renderCompanyLockHint();
       return;
@@ -2065,6 +2053,9 @@
     form.querySelector('[name="car_chassis_0"]').value = v.vin || '';
     form.querySelector('[name="car_chassis_0"]').readOnly = true;
     syncCarCount();
+    try {
+      await api('/coordinator/carrier', { method: 'POST', json: { vins: [v.vin], company: 'المستودع' } });
+    } catch (_) { /* the print still sets المستودع if this request is late */ }
     buildOverlay();
     updatePreview();
     showView('detail');

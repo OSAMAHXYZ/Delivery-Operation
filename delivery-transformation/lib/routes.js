@@ -369,30 +369,67 @@ function createDeliveryTransformationRouter(opts = {}) {
   }
 
   /**
-   * Saeed chose a different الناقل. The previous company stays in the note.
-   * carrierChangedFrom keeps the original assignment so the Live Sheet shows "from → to";
-   * switching back to the original clears the mark. VINs with no الناقل yet are left alone.
+   * The printed or selected company becomes الناقل on the Live Sheet.
+   * A blank choice never clears a saved carrier. The first choice has no "from" note.
    */
   function applyCoordinatorCarrier(v, company, userName, now) {
     const next = String(company || '').trim();
     if (!v || !next) return false;
     if (!v.ops) v.ops = emptyOps();
     const current = String(v.ops.carrier || '').trim();
-    if (!current || current === next) return false;
+    if (current === next) return false;
     v.ops.carrier = next;
-    v.ops.carrierChangedFrom = current;
-    v.ops.carrierChangedBy = userName;
-    v.ops.carrierChangedAt = now;
+    if (current) {
+      v.ops.carrierChangedFrom = current;
+      v.ops.carrierChangedBy = userName;
+      v.ops.carrierChangedAt = now;
+    }
     v.ops.updatedAt = now;
     v.ops.updatedBy = userName;
     store.pushAudit({
       vin: v.vin,
       user: userName,
       action: 'coordinator_carrier_change',
-      oldValue: current,
+      oldValue: current || '(empty)',
       newValue: next,
     });
     return true;
+  }
+
+  function noteLiveVehicle(v) {
+    if (!v || !v.ops) return;
+    const o = v.ops;
+    store.setLiveNote({
+      vin: v.vin,
+      id: v.storeKey || v.vin,
+      ops: {
+        carrier: o.carrier || '',
+        carrierChangedFrom: o.carrierChangedFrom || '',
+        carrierChangedBy: o.carrierChangedBy || '',
+        carrierChangedAt: o.carrierChangedAt || '',
+        opsStatus: o.opsStatus || '',
+        transferCity: o.transferCity || '',
+        notes: o.notes || '',
+        noteChangedFrom: o.noteChangedFrom || '',
+        noteChangedBy: o.noteChangedBy || '',
+        noteChangedAt: o.noteChangedAt || '',
+        assignedEmployeeName: o.assignedEmployeeName || '',
+        guestCenter: o.guestCenter || '',
+        guestSentDate: o.guestSentDate || '',
+        signatureReceivedDate: o.signatureReceivedDate || '',
+        accountsSentDate: o.accountsSentDate || '',
+        accountsApprovalDate: o.accountsApprovalDate || '',
+        vin1502: o.vin1502 || '',
+        trafficFile: o.trafficFile || '',
+        trafficFeesOps: o.trafficFeesOps || '',
+        insuranceOps: o.insuranceOps || '',
+        registrationIssueDate: o.registrationIssueDate || '',
+        guestCollectAt: o.guestCollectAt || '',
+        guestCollectNote: o.guestCollectNote || '',
+        updatedAt: o.updatedAt || '',
+        updatedBy: o.updatedBy || '',
+      },
+    });
   }
 
   function consumeMemoInvoice() {
@@ -1061,9 +1098,8 @@ function createDeliveryTransformationRouter(opts = {}) {
       const v = store.getVehicle(item);
       if (!v) return;
       if (!v.ops) v.ops = emptyOps();
-      if (kind !== 'warehouse' && canAssignCarrier(req.dtUser)) {
-        applyCoordinatorCarrier(v, printCompany, req.dtUser.name, now);
-      }
+      const sheetCarrier = kind === 'warehouse' ? 'المستودع' : (printCompany || (kind === 'display' ? label : ''));
+      if (sheetCarrier) applyCoordinatorCarrier(v, sheetCarrier, req.dtUser.name, now);
       if (!prev) {
         v.ops.coordinatorPrintedAt = printedAtSaudi;
         markDeliveryNote(store, v.vin);
@@ -1174,14 +1210,17 @@ function createDeliveryTransformationRouter(opts = {}) {
       }
       store.data.prints.unshift(rec);
     }
-    if (printVins.length || (attendanceId && !prev)) store.save();
+    if (printVins.length || (attendanceId && !prev)) {
+      marked.forEach((vin) => noteLiveVehicle(store.getVehicle(vin)));
+      store.save();
+    }
     return res.json({ ok: true, vins: marked, edited: !!prev });
   });
 
-  /** Saeed picked another company — update الناقل on the Live Sheet now. */
+  /** Coordinator company, or التسليم في المستودع, becomes الناقل on the Live Sheet now. */
   router.post('/coordinator/carrier', auth, (req, res) => {
-    if (!canAssignCarrier(req.dtUser)) {
-      return res.status(403).json({ error: 'Only Saeed and Hanouf can assign الناقل' });
+    if (!canCoordinate(req.dtUser) && !canAssignCarrier(req.dtUser)) {
+      return res.status(403).json({ error: 'Only a coordinator can update الناقل from the print page' });
     }
     const company = String((req.body && req.body.company) || '').trim();
     if (!company) return res.status(400).json({ error: 'اختر الشركة' });
@@ -1197,22 +1236,7 @@ function createDeliveryTransformationRouter(opts = {}) {
       }
     });
     if (changed.length) {
-      changed.forEach((c) => {
-        const v = store.getVehicle(c.vin);
-        if (!v || !v.ops) return;
-        store.setLiveNote({
-          vin: v.vin,
-          id: v.storeKey || v.vin,
-          ops: {
-            carrier: v.ops.carrier || '',
-            carrierChangedFrom: v.ops.carrierChangedFrom || '',
-            carrierChangedBy: v.ops.carrierChangedBy || '',
-            carrierChangedAt: v.ops.carrierChangedAt || '',
-            updatedAt: v.ops.updatedAt || '',
-            updatedBy: v.ops.updatedBy || '',
-          },
-        });
-      });
+      changed.forEach((c) => noteLiveVehicle(store.getVehicle(c.vin)));
       store.save();
     }
     return res.json({ ok: true, changed });
@@ -3301,26 +3325,7 @@ function createDeliveryTransformationRouter(opts = {}) {
     v.ops.updatedBy = req.dtUser.name;
     v.ops.updatedAt = new Date().toISOString();
     store.upsertVehicle(key, v);
-    store.setLiveNote({
-      vin: v.vin,
-      id: v.storeKey || key,
-      ops: {
-        carrier: v.ops.carrier || '',
-        carrierChangedFrom: v.ops.carrierChangedFrom || '',
-        carrierChangedBy: v.ops.carrierChangedBy || '',
-        carrierChangedAt: v.ops.carrierChangedAt || '',
-        opsStatus: v.ops.opsStatus || '',
-        transferCity: v.ops.transferCity || '',
-        notes: v.ops.notes || '',
-        noteChangedFrom: v.ops.noteChangedFrom || '',
-        noteChangedBy: v.ops.noteChangedBy || '',
-        noteChangedAt: v.ops.noteChangedAt || '',
-        assignedEmployeeName: v.ops.assignedEmployeeName || '',
-        guestCenter: v.ops.guestCenter || '',
-        updatedAt: v.ops.updatedAt || '',
-        updatedBy: v.ops.updatedBy || '',
-      },
-    });
+    noteLiveVehicle(v);
     changes.forEach((c) => {
       store.pushAudit({
         vin: key,
