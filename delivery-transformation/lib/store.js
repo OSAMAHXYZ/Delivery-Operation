@@ -33,6 +33,7 @@ function createStore(filePath) {
   let backupTimer = null;
   let autoBackupTimer = null;
   let liveNotes = [];
+  let salesIndexDirty = true;
   /** norm VIN → store keys. Lookups stay fast when the sheet is large. */
   let vinIndex = new Map();
 
@@ -73,6 +74,40 @@ function createStore(filePath) {
     return path.join(path.dirname(filePath), 'delivery-transformation-backup-last.json');
   }
 
+  function sidecarPath(name) {
+    return path.join(path.dirname(filePath), name);
+  }
+
+  function readSidecar(name) {
+    const file = sidecarPath(name);
+    if (!fs.existsSync(file)) return null;
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      return raw && typeof raw === 'object' ? raw : null;
+    } catch (err) {
+      console.error('[delivery-transformation] sidecar read failed:', err.message);
+      return null;
+    }
+  }
+
+  function writeSidecar(name, value) {
+    const file = sidecarPath(name);
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(value && typeof value === 'object' ? value : {}));
+    fs.renameSync(tmp, file);
+  }
+
+  /** Sales Raw indexes are large. Keep them beside the sheet so each entry save stays small. */
+  function attachSalesIndexes() {
+    if (!data.meta || typeof data.meta !== 'object') data.meta = emptyStore().meta;
+    if (!data.meta.salesRawByVin || typeof data.meta.salesRawByVin !== 'object') {
+      data.meta.salesRawByVin = readSidecar('delivery-transformation-sales-raw.json') || {};
+    }
+    if (!data.meta.hanoufSalesByVin || typeof data.meta.hanoufSalesByVin !== 'object') {
+      data.meta.hanoufSalesByVin = readSidecar('delivery-transformation-hanouf-sales.json') || {};
+    }
+  }
+
   function load() {
     try {
       if (!fs.existsSync(filePath)) {
@@ -92,6 +127,7 @@ function createStore(filePath) {
       };
       if (!Array.isArray(data.meta.customCarriers)) data.meta.customCarriers = [];
       if (!Array.isArray(data.meta.customCities)) data.meta.customCities = [];
+      attachSalesIndexes();
       if (!Object.keys(data.vehicles).length) {
         seedDemoIfEmpty();
         save();
@@ -110,9 +146,28 @@ function createStore(filePath) {
       const dir = path.dirname(filePath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       data.meta.updatedAt = new Date().toISOString();
+      attachSalesIndexes();
+      const salesRaw = data.meta.salesRawByVin;
+      const hanoufSales = data.meta.hanoufSalesByVin;
+      const disk = {
+        vehicles: data.vehicles,
+        audit: data.audit,
+        attendance: data.attendance,
+        prints: data.prints,
+        meta: { ...data.meta },
+      };
+      delete disk.meta.salesRawByVin;
+      delete disk.meta.hanoufSalesByVin;
       const tmp = `${filePath}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(data));
+      fs.writeFileSync(tmp, JSON.stringify(disk));
       fs.renameSync(tmp, filePath);
+      const salesFile = sidecarPath('delivery-transformation-sales-raw.json');
+      const hanoufFile = sidecarPath('delivery-transformation-hanouf-sales.json');
+      if (salesIndexDirty || !fs.existsSync(salesFile) || !fs.existsSync(hanoufFile)) {
+        writeSidecar('delivery-transformation-sales-raw.json', salesRaw);
+        writeSidecar('delivery-transformation-hanouf-sales.json', hanoufSales);
+        salesIndexDirty = false;
+      }
     } catch (err) {
       console.error('[delivery-transformation] save failed:', err.message);
       throw err;
@@ -493,6 +548,8 @@ function createStore(filePath) {
     if (Array.isArray(src.attendance)) data.attendance = src.attendance;
     if (Array.isArray(src.audit)) data.audit = src.audit;
     if (src.meta && typeof src.meta === 'object') data.meta = src.meta;
+    attachSalesIndexes();
+    salesIndexDirty = true;
     rebuildVinIndex();
     save();
     return snapshotCounts(data);
@@ -563,6 +620,7 @@ function createStore(filePath) {
     writeBackup,
     restoreLastBackup,
     replaceData,
+    markSalesIndexDirty() { salesIndexDirty = true; },
     backupStatus,
     filePath,
   };

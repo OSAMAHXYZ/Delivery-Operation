@@ -1304,12 +1304,14 @@ function createDeliveryTransformationRouter(opts = {}) {
   });
 
   /** Original printed page, and the latest urgent edit of that same page when one exists. */
-  function printPagesForVin(vin) {
+  function printPagesForVin(vin, index) {
     const key = normVin(vin);
     if (!key) return { printId: '', changedId: '' };
-    const related = (store.data.prints || []).filter((p) =>
-      Array.isArray(p && p.vins) && p.vins.some((item) => normVin((item && item.vin) || item) === key)
-    );
+    const related = index
+      ? (index.get(key) || [])
+      : (store.data.prints || []).filter((p) =>
+        Array.isArray(p && p.vins) && p.vins.some((item) => normVin((item && item.vin) || item) === key)
+      );
     if (!related.length) return { printId: '', changedId: '' };
     const byId = new Map(related.map((p) => [p.id, p]));
     const roots = related.filter((p) => !p.replaces && !p.editedFrom);
@@ -1417,15 +1419,26 @@ function createDeliveryTransformationRouter(opts = {}) {
       bySalesType,
       readOnly: isCoordinator,
       imports: store.data.meta.imports || {},
-      rows: list.map((v) => {
+      rows: (() => {
+        const printIndex = new Map();
+        (store.data.prints || []).forEach((p) => {
+          (p && Array.isArray(p.vins) ? p.vins : []).forEach((item) => {
+            const vinKey = normVin((item && item.vin) || item);
+            if (!vinKey) return;
+            if (!printIndex.has(vinKey)) printIndex.set(vinKey, []);
+            printIndex.get(vinKey).push(p);
+          });
+        });
+        return list.map((v) => {
         const row = publicVehicle(v, req.dtUser, { sheet: sheetView });
-        const pages = printPagesForVin(v.vin);
+        const pages = printPagesForVin(v.vin, printIndex);
         if (row && row.ops) {
           row.ops.printPageId = pages.printId;
           row.ops.changedPageId = pages.changedId;
         }
         return row;
-      }),
+        });
+      })(),
     });
   });
 
@@ -2525,6 +2538,7 @@ function createDeliveryTransformationRouter(opts = {}) {
         oldValue: filename,
         newValue: `${summary.matched} matched · ${summary.updated} updated · ${summary.removedMissing || 0} removed · not in file · ${summary.cancelKept || 0} الغاء kept · ${summary.cancelStatusRemoved || 0} الغاء status removed · ${summary.autoAssigned || 0} auto-assigned · ${summary.assignable} to Assignment`,
       });
+      store.markSalesIndexDirty();
       store.save();
       summary.pendingTotal = Object.keys(pending).length;
       return res.json({ ok: true, summary });
@@ -3477,6 +3491,7 @@ function createDeliveryTransformationRouter(opts = {}) {
       });
       return { vin, ok: true };
     });
+      store.markSalesIndexDirty();
     store.save();
     return res.json({ ok: true, results });
   });

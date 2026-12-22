@@ -1394,6 +1394,7 @@
       try { detail = JSON.parse(ev.data || '{}'); } catch (_) { detail = {}; }
       (detail.notes || []).forEach(paintPushedOps);
       if (document.hidden) return;
+      if ((detail.notes || []).length) return;
       clearTimeout(livePushTimer);
       livePushTimer = setTimeout(() => {
         state.liveRev = '';
