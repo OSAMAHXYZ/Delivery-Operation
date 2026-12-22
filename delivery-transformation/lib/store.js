@@ -395,6 +395,9 @@ function createStore(filePath) {
     const dir = path.dirname(backupPath());
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     const savedAt = new Date().toISOString();
+    const meta = { ...(data.meta || {}) };
+    delete meta.salesRawByVin;
+    delete meta.hanoufSalesByVin;
     const payload = {
       savedAt,
       reason: String(reason || 'scheduled'),
@@ -402,7 +405,7 @@ function createStore(filePath) {
       audit: data.audit,
       attendance: data.attendance,
       prints: data.prints,
-      meta: data.meta,
+      meta,
     };
     const tmp = `${backupPath()}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(payload));
@@ -526,6 +529,7 @@ function createStore(filePath) {
     mergePrints(copy.prints);
     mergeAudit(copy.audit);
     if (copy.meta && typeof copy.meta === 'object') mergeMeta(copy.meta);
+    attachSalesIndexes();
     if (!Array.isArray(data.meta.customCarriers)) data.meta.customCarriers = [];
     if (!Array.isArray(data.meta.customCities)) data.meta.customCities = [];
     pushAudit({
