@@ -2626,6 +2626,30 @@ function createDeliveryTransformationRouter(opts = {}) {
     return res.json(store.backupStatus());
   });
 
+  router.get('/backup/recovery', auth, requireRole('admin'), (_req, res) => {
+    return res.json({ hours: store.listRecovery() });
+  });
+
+  router.post('/backup/recovery', auth, requireRole('admin'), (_req, res) => {
+    try {
+      const saved = store.writeHourlyRecovery('manual');
+      if (!saved) return res.status(400).json({ error: 'The demo sheet is not saved as an hourly copy' });
+      return res.json({ ok: true, ...saved, hours: store.listRecovery() });
+    } catch (err) {
+      return res.status(400).json({ error: err.message || 'Could not save the hourly copy' });
+    }
+  });
+
+  router.post('/backup/recovery/restore', auth, requireRole('admin'), (req, res) => {
+    try {
+      const id = String((req.body && req.body.id) || '').trim();
+      const counts = store.restoreRecovery(id, req.dtUser.name);
+      return res.json({ ok: true, ...counts });
+    } catch (err) {
+      return res.status(400).json({ error: err.message || 'Could not restore that hour' });
+    }
+  });
+
   router.post('/backup', auth, requireRole('admin'), (req, res) => {
     const status = store.writeBackup('manual');
     store.pushAudit({

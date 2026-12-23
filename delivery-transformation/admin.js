@@ -338,6 +338,37 @@
     const snap = backup.snapshot || {};
     const live = backup.live || {};
     meta.textContent = `Last saved ${last} · next scan ${next} · snapshot ${snap.vehicles || 0} VINs, ${snap.prints || 0} prints, ${snap.attendance || 0} attendance · live ${live.vehicles || 0} VINs`;
+    const hours = $('backup-hours');
+    if (!hours) return;
+    const rows = Array.isArray(backup.hourly) ? backup.hourly : [];
+    if (!rows.length) {
+      hours.innerHTML = '<p class="hint">No hourly copy yet. The first full copy is saved as soon as the real sheet is on the server.</p>';
+      return;
+    }
+    hours.innerHTML = `<p class="hint">Hourly copies kept for recovery. Each row is the Saudi hour.</p>` + rows.map((row) => {
+      const when = row.savedAt ? fmtWhen(row.savedAt) : row.id;
+      return `<div class="toolbar" style="margin-top:6px">
+        <span>${esc(row.id)} · ${esc(when)} · ${esc(row.vehicles || 0)} VINs · ${esc(row.prints || 0)} prints</span>
+        <button type="button" class="btn" data-hour-restore="${esc(row.id)}">Restore this hour</button>
+      </div>`;
+    }).join('');
+    hours.querySelectorAll('[data-hour-restore]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-hour-restore');
+        if (!confirm(`Put the sheet back to the hourly copy ${id}? Current entries after that hour will be replaced.`)) return;
+        $('backup-hint').textContent = 'Restoring that hour…';
+        try {
+          await api('/backup/recovery/restore', { method: 'POST', json: { id } });
+          backup = await api('/backup');
+          renderBackup();
+          await loadDash();
+          $('backup-hint').textContent = `Restored ${id}.`;
+          toast('Hourly copy restored');
+        } catch (err) {
+          $('backup-hint').textContent = err.message || 'Could not restore that hour';
+        }
+      });
+    });
   }
 
   function renderAttendance() {
@@ -3532,6 +3563,20 @@
       }
     });
   }
+  if ($('backup-hour')) {
+    $('backup-hour').addEventListener('click', async () => {
+      $('backup-hint').textContent = 'Saving this hour…';
+      try {
+        await api('/backup/recovery', { method: 'POST' });
+        backup = await api('/backup');
+        renderBackup();
+        $('backup-hint').textContent = 'This hour is saved for recovery.';
+        toast('Hourly copy saved');
+      } catch (err) {
+        $('backup-hint').textContent = err.message || 'Could not save this hour';
+      }
+    });
+  }
   if ($('backup-download')) {
     $('backup-download').addEventListener('click', () => {
       const at = backup && backup.lastAt ? String(backup.lastAt).slice(0, 16).replace(/[:T]/g, '-') : 'latest';
@@ -3555,15 +3600,15 @@
     });
   }
   if ($('pdf-search')) {
-    $('pdf-search').addEventListener('input', (e) => {
-      pdfQuery = e.target.value || '';
-      renderPrints();
-    });
+  $('pdf-search').addEventListener('input', (e) => {
+    pdfQuery = e.target.value || '';
+    renderPrints();
+  });
   }
   if ($('pdf-extract-all')) {
-    $('pdf-extract-all').addEventListener('click', () => {
-      extractPrints(filteredPrints().map((p) => p.id));
-    });
+  $('pdf-extract-all').addEventListener('click', () => {
+    extractPrints(filteredPrints().map((p) => p.id));
+  });
   }
   if ($('arch-excel')) {
     $('arch-excel').addEventListener('click', () => {
@@ -3573,10 +3618,10 @@
     });
   }
   if ($('add-company-form')) {
-    $('add-company-form').addEventListener('submit', (e) => { e.preventDefault(); addList('company', e.target); });
+  $('add-company-form').addEventListener('submit', (e) => { e.preventDefault(); addList('company', e.target); });
   }
   if ($('add-city-form')) {
-    $('add-city-form').addEventListener('submit', (e) => { e.preventDefault(); addList('city', e.target); });
+  $('add-city-form').addEventListener('submit', (e) => { e.preventDefault(); addList('city', e.target); });
   }
 
   if (window.DTXInsights) {

@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { USERS, emptyOps, emptyRaw } = require('./constants');
 
 function emptyStore() {
@@ -25,6 +26,8 @@ function emptyStore() {
   const BACKUP_MS = 10 * 60 * 1000;
 const BACKUP_SCAN_MS = 60 * 1000;
 const AUTO_BACKUP_MS = 20000;
+const HOURLY_KEEP_MS = 72 * 60 * 60 * 1000;
+const DAILY_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 
 function createStore(filePath) {
   let data = emptyStore();
@@ -72,6 +75,61 @@ function createStore(filePath) {
 
   function backupPath() {
     return path.join(path.dirname(filePath), 'delivery-transformation-backup-last.json');
+  }
+
+  function recoveryDir() {
+    return path.join(path.dirname(filePath), 'delivery-transformation-recovery');
+  }
+
+  function saudiHourId(date) {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Riyadh',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(date || new Date()).map((part) => [part.type, part.value]));
+    return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}`;
+  }
+
+  function saudiHourMs(id) {
+    const match = String(id || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2})$/);
+    if (!match) return NaN;
+    return Date.parse(`${match[1]}-${match[2]}-${match[3]}T${match[4]}:00:00+03:00`);
+  }
+
+  function isDemoSheet(src) {
+    const vehicles = (src && src.vehicles) || {};
+    const keys = Object.keys(vehicles);
+    if (!keys.length) return true;
+    return keys.every((key) => {
+      const vin = String((vehicles[key] && vehicles[key].vin) || key);
+      return vin.startsWith('JTDTXFORM');
+    });
+  }
+
+  function recoveryIndexPath() {
+    return path.join(recoveryDir(), 'index.json');
+  }
+
+  function readRecoveryIndex() {
+    const file = recoveryIndexPath();
+    if (!fs.existsSync(file)) return [];
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      return Array.isArray(raw) ? raw : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function writeRecoveryIndex(rows) {
+    const dir = recoveryDir();
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const tmp = `${recoveryIndexPath()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(rows));
+    fs.renameSync(tmp, recoveryIndexPath());
   }
 
   function sidecarPath(name) {
@@ -394,6 +452,11 @@ function createStore(filePath) {
   function writeBackup(reason) {
     const dir = path.dirname(backupPath());
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    if (isDemoSheet(data)) {
+      const prev = readLastBackup();
+      const prevCount = prev && prev.vehicles ? Object.keys(prev.vehicles).length : 0;
+      if (prevCount > 3 && !isDemoSheet(prev)) return backupStatus();
+    }
     const savedAt = new Date().toISOString();
     const meta = { ...(data.meta || {}) };
     delete meta.salesRawByVin;
@@ -411,6 +474,132 @@ function createStore(filePath) {
     fs.writeFileSync(tmp, JSON.stringify(payload));
     fs.renameSync(tmp, backupPath());
     return backupStatus();
+  }
+
+  function recoveryFile(id) {
+    return path.join(recoveryDir(), `${id}.json.gz`);
+  }
+
+  function readRecovery(id) {
+    const key = String(id || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}$/.test(key)) throw new Error('Choose an hourly copy');
+    const file = recoveryFile(key);
+    if (!fs.existsSync(file)) throw new Error('That hourly copy is not saved');
+    const raw = JSON.parse(zlib.gunzipSync(fs.readFileSync(file)).toString('utf8'));
+    if (!raw || typeof raw !== 'object' || !raw.vehicles) throw new Error('That hourly copy could not be read');
+    return raw;
+  }
+
+  function listRecovery() {
+    const dir = recoveryDir();
+    if (!fs.existsSync(dir)) return [];
+    const indexed = readRecoveryIndex();
+    const byId = new Map(indexed.map((row) => [row.id, row]));
+    return fs.readdirSync(dir)
+      .filter((name) => /^\d{4}-\d{2}-\d{2}T\d{2}\.json\.gz$/.test(name))
+      .map((name) => {
+        const id = name.replace(/\.json\.gz$/, '');
+        const known = byId.get(id) || {};
+        return {
+          id,
+          savedAt: known.savedAt || '',
+          vehicles: Number(known.vehicles) || 0,
+          prints: Number(known.prints) || 0,
+          bytes: fs.statSync(path.join(dir, name)).size,
+        };
+      })
+      .sort((a, b) => String(b.id).localeCompare(String(a.id)));
+  }
+
+  function pruneRecovery() {
+    const dir = recoveryDir();
+    if (!fs.existsSync(dir)) return;
+    const now = Date.now();
+    const files = fs.readdirSync(dir).filter((name) => /^\d{4}-\d{2}-\d{2}T\d{2}\.json\.gz$/.test(name));
+    const dailyKeep = new Map();
+    files.forEach((name) => {
+      const id = name.replace(/\.json\.gz$/, '');
+      const at = saudiHourMs(id);
+      if (!Number.isFinite(at)) return;
+      const age = now - at;
+      if (age <= HOURLY_KEEP_MS) return;
+      if (age > DAILY_KEEP_MS) {
+        const old = path.join(dir, name);
+        if (fs.existsSync(old)) fs.unlinkSync(old);
+        return;
+      }
+      const day = id.slice(0, 10);
+      const prev = dailyKeep.get(day);
+      if (!prev || id > prev) dailyKeep.set(day, id);
+    });
+    files.forEach((name) => {
+      const id = name.replace(/\.json\.gz$/, '');
+      const at = saudiHourMs(id);
+      if (!Number.isFinite(at)) return;
+      const age = now - at;
+      if (age <= HOURLY_KEEP_MS || age > DAILY_KEEP_MS) return;
+      const extra = path.join(dir, name);
+      if (dailyKeep.get(id.slice(0, 10)) !== id && fs.existsSync(extra)) fs.unlinkSync(extra);
+    });
+    const kept = new Set(fs.readdirSync(dir));
+    writeRecoveryIndex(readRecoveryIndex().filter((row) => kept.has(`${row.id}.json.gz`)));
+  }
+
+  /** Full copy of the sheet, prints, notes, and Sales Raw, kept by Saudi hour. */
+  function writeHourlyRecovery(reason) {
+    if (isDemoSheet(data)) return null;
+    attachSalesIndexes();
+    const id = saudiHourId();
+    const dir = recoveryDir();
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const savedAt = new Date().toISOString();
+    const payload = {
+      id,
+      savedAt,
+      reason: String(reason || 'hourly'),
+      vehicles: data.vehicles,
+      audit: data.audit,
+      attendance: data.attendance,
+      prints: data.prints,
+      meta: data.meta,
+    };
+    const file = recoveryFile(id);
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, zlib.gzipSync(Buffer.from(JSON.stringify(payload))));
+    fs.renameSync(tmp, file);
+    const counts = snapshotCounts(data);
+    const next = readRecoveryIndex().filter((row) => row.id !== id);
+    next.push({
+      id,
+      savedAt,
+      vehicles: counts.vehicles,
+      prints: counts.prints,
+      attendance: counts.attendance,
+    });
+    writeRecoveryIndex(next);
+    pruneRecovery();
+    return { id, savedAt, ...counts };
+  }
+
+  function ensureHourlyRecovery() {
+    if (isDemoSheet(data)) return null;
+    const id = saudiHourId();
+    if (fs.existsSync(recoveryFile(id))) return null;
+    return writeHourlyRecovery('hourly');
+  }
+
+  function restoreRecovery(id, by) {
+    const snap = readRecovery(id);
+    if (isDemoSheet(snap)) throw new Error('That hourly copy is the demo sheet');
+    const counts = replaceData(snap);
+    pushAudit({
+      user: by || 'Collector',
+      action: 'restore_hourly',
+      oldValue: '',
+      newValue: `${id} · vehicles ${counts.vehicles} · prints ${counts.prints}`,
+    });
+    save();
+    return { id, savedAt: snap.savedAt || '', ...counts };
   }
 
   function unionPrints(primary, extra) {
@@ -556,6 +745,9 @@ function createStore(filePath) {
     salesIndexDirty = true;
     rebuildVinIndex();
     save();
+    try { ensureHourlyRecovery(); } catch (err) {
+      console.error('[delivery-transformation] hourly recovery failed:', err.message);
+    }
     return snapshotCounts(data);
   }
 
@@ -574,10 +766,37 @@ function createStore(filePath) {
       reason: last ? String(last.reason || '') : '',
       snapshot: last ? snapshotCounts(last) : snapshotCounts(null),
       live: snapshotCounts(data),
+      hourly: listRecovery().slice(0, 48),
+      hourlyKeepHours: 72,
     };
   }
 
+  /** If a restart put the demo cars back, return the newest real hourly copy. */
+  function recoverDemoFromHourly() {
+    if (!isDemoSheet(data)) return null;
+    const latest = listRecovery().find((row) => Number(row.vehicles) > 3);
+    if (!latest) return null;
+    const snap = readRecovery(latest.id);
+    if (isDemoSheet(snap)) return null;
+    replaceData(snap);
+    pushAudit({
+      user: 'System',
+      action: 'restore_hourly',
+      oldValue: 'demo sheet after restart',
+      newValue: `${latest.id} · vehicles ${Object.keys(snap.vehicles || {}).length}`,
+    });
+    save();
+    console.log('[delivery-transformation] restored hourly copy', latest.id);
+    return latest.id;
+  }
+
   function scanBackupOnce() {
+    try { recoverDemoFromHourly(); } catch (err) {
+      console.error('[delivery-transformation] hourly restore failed:', err.message);
+    }
+    try { ensureHourlyRecovery(); } catch (err) {
+      console.error('[delivery-transformation] hourly recovery failed:', err.message);
+    }
     const status = backupStatus();
     if (!status.due) return status;
     return writeBackup(status.lastAt ? 'scheduled' : 'initial');
@@ -624,6 +843,11 @@ function createStore(filePath) {
     writeBackup,
     restoreLastBackup,
     replaceData,
+    listRecovery,
+    readRecovery,
+    writeHourlyRecovery,
+    ensureHourlyRecovery,
+    restoreRecovery,
     markSalesIndexDirty() { salesIndexDirty = true; },
     backupStatus,
     filePath,
